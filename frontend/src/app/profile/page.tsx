@@ -10,6 +10,7 @@ import TokenBalance from "@/components/profile/TokenBalance";
 import BetHistory from "@/components/profile/BetHistory";
 import ReferralStats from "@/components/profile/ReferralStats";
 import Skeleton from "@/components/ui/Skeleton";
+import { stroopsToXlm } from "@/utils/stroops";
 import ErrorBoundary from "@/components/ui/ErrorBoundary";
 import WalletConnect from "@/components/wallet/WalletConnect";
 import type { Market, Bet } from "@/types";
@@ -183,7 +184,7 @@ export default function ProfilePage() {
               <span className="text-sm text-slate-400">Referral Earnings</span>
             </div>
             <p className="text-2xl font-heading font-bold text-accent-green">
-              {referral ? safe(referral.earnings / 1e7).toFixed(2) : "0.00"} XLM
+              {referral ? safe(stroopsToXlm(referral.earnings)).toFixed(2) : "0.00"} XLM
             </p>
             <p className="text-xs text-slate-500 mt-1">
               {safe(referral?.referralCount)} referrals

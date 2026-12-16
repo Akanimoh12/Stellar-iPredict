@@ -1,6 +1,6 @@
-// ── Pure Utility Functions ────────────────────────────────────────────────────
+import { STROOPS_PER_XLM } from "@/utils/stroops";
 
-const STROOPS_PER_XLM = 10_000_000n;
+// ── Pure Utility Functions ────────────────────────────────────────────────────
 
 /**
  * Convert stroops (bigint) to human-readable XLM string.

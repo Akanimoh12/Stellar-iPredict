@@ -571,8 +571,15 @@ describe("BettingPanel max bet clamp (#849)", () => {
 describe("BettingPanel one side per market (#850)", () => {
   beforeEach(resetPanelMocks);
 
-  const yesButton = () => screen.getByRole("button", { name: /^YES \(/ });
-  const noButton = () => screen.getByRole("button", { name: /^NO \(/ });
+  const yesButton = () => screen.getByRole("radio", { name: /^YES \(/ });
+  const noButton = () => screen.getByRole("radio", { name: /^NO \(/ });
+
+  it("exposes the betting side choices as a radio group", () => {
+    render(<BettingPanel market={mockMarket} userBet={null} balance={100} />);
+    expect(screen.getByRole("radiogroup", { name: "Betting side" })).toBeInTheDocument();
+    expect(yesButton()).toHaveAttribute("aria-checked", "true");
+    expect(noButton()).toHaveAttribute("aria-checked", "false");
+  });
 
   it("explains why NO is locked for a user who holds YES", () => {
     render(<BettingPanel market={mockMarket} userBet={yesBet} balance={100} />);

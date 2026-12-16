@@ -17,6 +17,10 @@ No release has been tagged yet. Every package and contract crate declares
 
 ### Added
 
+- Frontend: betting side controls are exposed as an accessible radio group, odds
+  bars provide a text alternative, and toast notifications are announced through
+  a live region. (#828, #829, #832)
+
 - Frontend: the betting panel holds the bet button, the MAX button and the
   confirm-and-sign step while the wallet balance is loading or being refreshed
   after a bet, and says "Loading balance…" instead of showing a stale figure.
@@ -43,6 +47,9 @@ No release has been tagged yet. Every package and contract crate declares
   pull request template asks for one. (#980)
 
 ### Changed
+
+- Frontend: the Soroban RPC proxy rejects request bodies larger than 16 KiB,
+  including chunked requests that do not provide a Content-Length header. (#818)
 
 - Docs: the README is shortened to an overview, a quickstart and an index of
   the detailed docs. Stale hard-coded test counts are removed. (#979)

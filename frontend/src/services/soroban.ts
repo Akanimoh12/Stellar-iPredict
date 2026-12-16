@@ -10,6 +10,7 @@ import {
   scValToNative,
 } from "@stellar/stellar-sdk";
 import { NETWORK, ADMIN_PUBLIC_KEY, SPONSOR_SECRET_KEY, resolveSorobanUrl } from "@/config/network";
+import { stroopsToXlm } from "@/utils/stroops";
 import { AppErrorType } from "@/types";
 import type { AppError, TransactionResult } from "@/types";
 import * as cache from "@/services/cache";
@@ -235,7 +236,7 @@ export async function buildAndSendTx(
         );
         feeBumpTx.sign(sponsorKeypair);
         txToSubmit = feeBumpTx;
-        console.log(`[iPredict] Fee bump applied — sponsor pays up to ${parseInt(bumpCap)/1e7} XLM`);
+        console.log(`[iPredict] Fee bump applied — sponsor pays up to ${stroopsToXlm(parseInt(bumpCap))} XLM`);
       } catch (bumpErr) {
         console.warn("[iPredict] Fee bump failed, falling back to user-paid:", bumpErr);
       }

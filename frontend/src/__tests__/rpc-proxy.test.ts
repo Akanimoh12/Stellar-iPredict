@@ -43,6 +43,23 @@ afterEach(() => {
 });
 
 describe("RPC proxy — security", () => {
+  it("rejects request bodies larger than the proxy limit", async () => {
+    mockUpstream({});
+    const oversized = new NextRequest("https://ipredict-stellar.vercel.app/api/rpc", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "content-length": "20000",
+        origin: ALLOWED,
+        "x-forwarded-for": "10.2.2.2",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLatestLedger", params: "x" }),
+    });
+    const res = await POST(oversized);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: "Request body too large" });
+  });
+
   it("rejects a disallowed origin with 403", async () => {
     mockUpstream({});
     const res = await POST(

@@ -20,6 +20,9 @@ import { createRateLimiter } from "@/services/limiter";
 
 export const runtime = "edge";
 
+/** Maximum JSON-RPC payload accepted by the proxy (issue #818). */
+const MAX_RPC_BODY_BYTES = 16 * 1024;
+
 // ── Config (server-side env — NOT exposed to the browser) ─────────────────────
 //
 // Read/write split: reads are high-volume, low-value, idempotent — serve them
@@ -196,8 +199,15 @@ export async function POST(req: NextRequest) {
   // 3) Parse + validate the JSON-RPC body.
   let payload: { method?: string; params?: unknown; id?: unknown; jsonrpc?: string };
   try {
-    payload = await req.json();
-  } catch {
+    const contentLength = req.headers.get("content-length");
+    if (contentLength && Number(contentLength) > MAX_RPC_BODY_BYTES) {
+      return NextResponse.json({ error: "Request body too large" }, { status: 413 });
+    }
+    payload = JSON.parse(await readBodyWithLimit(req));
+  } catch (error) {
+    if (error instanceof RequestBodyTooLargeError) {
+      return NextResponse.json({ error: "Request body too large" }, { status: 413 });
+    }
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
@@ -244,6 +254,39 @@ export async function POST(req: NextRequest) {
   const upstream = WRITE_METHODS.has(method) ? privateRpc() : publicRpc();
   const body = await forwardToUpstream(bodyStr, upstream);
   return jsonRpcResponse(body, payload.id, false);
+}
+
+class RequestBodyTooLargeError extends Error {}
+
+/** Read chunked requests without allowing an attacker to bypass Content-Length checks. */
+async function readBodyWithLimit(req: Request): Promise<string> {
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_RPC_BODY_BYTES) {
+        await reader.cancel();
+        throw new RequestBodyTooLargeError();
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(body);
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────

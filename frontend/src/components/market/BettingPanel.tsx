@@ -218,9 +218,11 @@ export default function BettingPanel({
         </div>
       )}
 
-      {/* YES / NO toggle */}
-      <div className="grid grid-cols-2 gap-3">
+      {/* YES / NO choices */}
+      <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Betting side">
         <button
+          role="radio"
+          aria-checked={side === true}
           onClick={() => (!oppositeDisabled || side === true) && !isBusy ? setSide(true) : undefined}
           disabled={(oppositeDisabled && !side) || isBusy}
           className={`relative py-3 rounded-xl font-semibold text-sm transition-all duration-200 ${
@@ -236,6 +238,8 @@ export default function BettingPanel({
           YES ({side === true && netAmount > 0 ? projectedOdds.yesPercent : yesPercent}%)
         </button>
         <button
+          role="radio"
+          aria-checked={side === false}
           onClick={() => (!oppositeDisabled || side === false) && !isBusy ? setSide(false) : undefined}
           disabled={(oppositeDisabled && side) || isBusy}
           className={`relative py-3 rounded-xl font-semibold text-sm transition-all duration-200 ${

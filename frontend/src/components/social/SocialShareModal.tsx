@@ -9,6 +9,7 @@ import {
   buildWhatsAppShareUrl,
   getMarketUrl,
 } from "@/utils/share";
+import { stroopsToXlm } from "@/utils/stroops";
 import { FiX, FiCopy, FiCheck, FiExternalLink } from "react-icons/fi";
 
 interface SocialShareModalProps {
@@ -142,7 +143,7 @@ export default function SocialShareModal({
             {side}
           </span>
           <span className="text-sm text-slate-300">
-            {(amount / 1e7).toFixed(2)} XLM
+            {stroopsToXlm(amount).toFixed(2)} XLM
           </span>
         </div>
 

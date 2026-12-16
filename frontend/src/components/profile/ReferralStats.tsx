@@ -6,6 +6,7 @@ import { useReferral } from "@/hooks/useReferral";
 import { registerReferral, resolveAddressByName } from "@/services/referral";
 import { FiUsers, FiLink, FiCopy, FiCheck, FiUserPlus, FiSearch } from "react-icons/fi";
 import Spinner from "@/components/ui/Spinner";
+import { stroopsToXlm } from "@/utils/stroops";
 
 /** Check if a string is a valid Stellar public key (G... 56-char) */
 function isValidStellarAddress(s: string): boolean {
@@ -206,7 +207,7 @@ export default function ReferralStats() {
             <span className="text-xs text-slate-500">Earnings</span>
           </div>
           <p className="text-xl font-heading font-bold text-accent-green">
-            {(referral.earnings / 1e7).toFixed(2)} XLM
+            {stroopsToXlm(referral.earnings).toFixed(2)} XLM
           </p>
         </div>
       </div>

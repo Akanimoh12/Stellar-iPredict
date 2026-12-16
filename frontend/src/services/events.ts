@@ -19,6 +19,33 @@ function isKnownEventType(s: string): s is ContractEventType {
   return (EVENT_TYPES as readonly string[]).includes(s);
 }
 
+// ── Exact integer conversion for on-chain values ──────────────────────────────
+
+/**
+ * Coerce an on-chain integer to bigint without rounding. Accepts bigint (what
+ * scValToNative returns for u64/i128), safe integer numbers, and decimal
+ * strings. Anything else throws, so the event is dropped instead of misread.
+ * O(len) time, O(1) extra space.
+ */
+function toExactBigInt(value: unknown): bigint {
+  if (typeof value === "bigint") return value;
+  if (typeof value === "number" && Number.isSafeInteger(value)) return BigInt(value);
+  if (typeof value === "string" && /^-?\d+$/.test(value)) return BigInt(value);
+  throw new TypeError(`Expected an exact integer, got ${typeof value}`);
+}
+
+/**
+ * Convert an on-chain u64 id or count to a JS number. Throws RangeError when
+ * the value is above Number.MAX_SAFE_INTEGER, where Number would silently round.
+ */
+function toSafeNumber(value: unknown): number {
+  const big = toExactBigInt(value);
+  if (big > BigInt(Number.MAX_SAFE_INTEGER) || big < BigInt(-Number.MAX_SAFE_INTEGER)) {
+    throw new RangeError(`Value ${big} exceeds Number.MAX_SAFE_INTEGER`);
+  }
+  return Number(big);
+}
+
 // ── Parse a single event response into MarketEvent ────────────────────────────
 
 function parseEventResponse(
@@ -38,9 +65,9 @@ function parseEventResponse(
       case "bet_placed":
         return {
           type: "bet_placed",
-          marketId: Number(topics[1] ?? data?.market_id ?? 0),
+          marketId: toSafeNumber(topics[1] ?? data?.market_id ?? 0),
           user: String(topics[2] ?? data?.user ?? ""),
-          amount: Number(data?.amount ?? data?.net_amount ?? 0),
+          amount: toExactBigInt(data?.amount ?? data?.net_amount ?? 0),
           timestamp,
           txHash: event.txHash,
         };
@@ -48,7 +75,7 @@ function parseEventResponse(
       case "market_resolved":
         return {
           type: "market_resolved",
-          marketId: Number(topics[1] ?? data?.market_id ?? 0),
+          marketId: toSafeNumber(topics[1] ?? data?.market_id ?? 0),
           user: "", // resolved by admin, no specific user
           timestamp,
           txHash: event.txHash,
@@ -57,7 +84,7 @@ function parseEventResponse(
       case "market_cancelled":
         return {
           type: "market_cancelled",
-          marketId: Number(topics[1] ?? data?.market_id ?? 0),
+          marketId: toSafeNumber(topics[1] ?? data?.market_id ?? 0),
           user: "",
           timestamp,
           txHash: event.txHash,
@@ -66,9 +93,9 @@ function parseEventResponse(
       case "reward_claimed":
         return {
           type: "reward_claimed",
-          marketId: Number(topics[1] ?? data?.market_id ?? 0),
+          marketId: toSafeNumber(topics[1] ?? data?.market_id ?? 0),
           user: String(topics[2] ?? data?.user ?? ""),
-          amount: Number(data?.payout_xlm ?? data?.payout ?? 0),
+          amount: toExactBigInt(data?.payout_xlm ?? data?.payout ?? 0),
           timestamp,
           txHash: event.txHash,
         };
@@ -78,7 +105,7 @@ function parseEventResponse(
           type: "fees_withdrawn",
           marketId: 0,
           user: String(topics[1] ?? data?.admin ?? ""),
-          amount: Number(data?.amount ?? 0),
+          amount: toExactBigInt(data?.amount ?? 0),
           timestamp,
           txHash: event.txHash,
         };

@@ -128,7 +128,8 @@ export interface MarketEvent {
     | "fees_withdrawn";
   user: string;
   marketId: number;
-  amount?: number;
+  /** Exact amount in stroops (bigint), never rounded through Number. */
+  amount?: bigint;
   timestamp: number;
   txHash: string;
 }

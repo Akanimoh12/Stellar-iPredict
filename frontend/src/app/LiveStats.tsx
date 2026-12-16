@@ -5,6 +5,7 @@ import { useMarkets } from "@/hooks/useMarkets";
 import { useLeaderboard } from "@/hooks/useLeaderboard";
 import { useToken } from "@/hooks/useToken";
 import Skeleton from "@/components/ui/Skeleton";
+import { stroopsToXlm } from "@/utils/stroops";
 
 export default function LiveStats() {
   const { data: markets, loading: ml } = useMarkets();
@@ -22,7 +23,7 @@ export default function LiveStats() {
   );
   const totalPredictors = players.length;
   // totalSupply is in raw token units (7 decimals) — convert to human-readable
-  const totalMinted = (tokenData?.info?.totalSupply ?? 0) / 1e7;
+  const totalMinted = stroopsToXlm(tokenData?.info?.totalSupply ?? 0);
 
   // After first successful data, never show skeleton again
   const hasData = totalMarkets > 0 || totalPredictors > 0 || totalMinted > 0;

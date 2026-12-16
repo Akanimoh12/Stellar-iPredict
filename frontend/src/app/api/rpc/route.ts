@@ -35,7 +35,10 @@ export const runtime = "edge";
 
 // Resolve at request-time (not module load) so env is always current.
 function publicRpc(): string {
-  return process.env.PUBLIC_RPC_URL || "https://mainnet.sorobanrpc.com";
+  return process.env.PUBLIC_RPC_URL ||
+    (process.env.NEXT_PUBLIC_NETWORK === "testnet"
+      ? "https://soroban-testnet.stellar.org"
+      : "https://mainnet.sorobanrpc.com");
 }
 function privateRpc(): string {
   return process.env.SOROBAN_RPC_URL || publicRpc();
@@ -101,8 +104,18 @@ interface CacheEntry {
   body: string;
   expiry: number;
 }
-const CACHE = new Map<string, CacheEntry>();
-const INFLIGHT = new Map<string, Promise<string>>();
+// Keep state on globalThis so the cache and in-flight collapse survive route
+// module re-evaluation in edge workers (the edge runtime may load a route more
+// than once in the same instance during a deployment).
+const rpcState = (() => {
+  const key = Symbol.for("ipredict.rpc-state");
+  const root = globalThis as typeof globalThis & {
+    [key]?: { cache: Map<string, CacheEntry>; inflight: Map<string, Promise<string>> };
+  };
+  return (root[key] ??= { cache: new Map(), inflight: new Map() });
+})();
+const CACHE = rpcState.cache;
+const INFLIGHT = rpcState.inflight;
 const READ_TTL_MS = 3_000; // 3s — short enough to stay fresh, long enough to collapse spikes
 const CACHE_MAX = 500; // cap entries to bound memory
 

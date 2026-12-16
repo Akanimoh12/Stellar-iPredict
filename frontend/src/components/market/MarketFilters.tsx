@@ -125,6 +125,9 @@ export default function MarketFilters({
         <div ref={sortRef} className="relative">
           <button
             onClick={() => setSortOpen((p) => !p)}
+            aria-haspopup="listbox"
+            aria-expanded={sortOpen}
+            aria-label={`Sort markets: ${activeSortLabel}`}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-surface-card border border-surface-border text-sm font-medium text-slate-300 hover:border-primary-600/50 transition-colors w-full sm:w-auto justify-between sm:justify-start"
           >
             {activeSortLabel}

@@ -52,6 +52,7 @@ export default function WalletConnect() {
     <div ref={dropdownRef} className="relative">
       <button
         onClick={() => setDropdownOpen((p) => !p)}
+        aria-label={dropdownOpen ? "Close wallet menu" : "Open wallet menu"}
         className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-surface-card border border-surface-border hover:bg-surface-hover text-sm font-medium text-slate-200 transition-colors duration-200"
       >
         <span className="w-2 h-2 rounded-full bg-accent-green animate-pulse" />

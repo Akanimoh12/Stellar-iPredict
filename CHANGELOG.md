@@ -17,6 +17,8 @@ No release has been tagged yet. Every package and contract crate declares
 
 ### Added
 
+- Frontend: RPC routing now follows the configured Stellar network, modal dialogs trap focus and support Escape dismissal, and icon controls expose accessible names. (#816, #817, #826, #827)
+
 - Frontend: the betting panel holds the bet button, the MAX button and the
   confirm-and-sign step while the wallet balance is loading or being refreshed
   after a bet, and says "Loading balance…" instead of showing a stale figure.

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useCallback, useEffect } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   buildShareText,
@@ -53,6 +53,8 @@ export default function SocialShareModal({
   onClose,
 }: SocialShareModalProps) {
   const [copied, setCopied] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const previouslyFocused = useRef<HTMLElement | null>(null);
 
   const shareText = buildShareText(question, amount, side, marketId, referralAddress);
   const marketUrl = getMarketUrl(marketId, referralAddress);
@@ -74,6 +76,25 @@ export default function SocialShareModal({
     };
   }, []);
 
+  useEffect(() => {
+    previouslyFocused.current = document.activeElement as HTMLElement;
+    const dialog = dialogRef.current;
+    const focusable = () => dialog?.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+    ) ?? [];
+    focusable()[0]?.focus();
+    const trap = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const items = focusable();
+      if (!items.length) return;
+      const first = items[0]; const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", trap);
+    return () => { document.removeEventListener("keydown", trap); previouslyFocused.current?.focus(); };
+  }, []);
+
   const handleCopy = useCallback(async () => {
     await navigator.clipboard.writeText(marketUrl);
     setCopied(true);
@@ -86,6 +107,10 @@ export default function SocialShareModal({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="share-modal-title"
         className="card max-w-md w-full mx-4 relative"
         onClick={(e) => e.stopPropagation()}
       >
@@ -98,7 +123,7 @@ export default function SocialShareModal({
           <FiX className="w-5 h-5" />
         </button>
 
-        <h3 className="font-heading font-semibold text-lg mb-2">
+        <h3 id="share-modal-title" className="font-heading font-semibold text-lg mb-2">
           Share Your Prediction
         </h3>
         <p className="text-sm text-slate-400 mb-5 line-clamp-2">

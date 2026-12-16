@@ -17,7 +17,11 @@ export default function OddsBar({
   const noBets = yesPercent === 50 && noPercent === 50;
 
   return (
-    <div className="w-full">
+    <div
+      className="w-full"
+      role="img"
+      aria-label={`Market odds: YES ${yesPercent}%, NO ${noPercent}%`}
+    >
       {/* Labels above the bar */}
       {showLabels && (
         <div className="flex items-center justify-between mb-1.5">
@@ -32,6 +36,7 @@ export default function OddsBar({
 
       {/* Bar */}
       <div
+        aria-hidden="true"
         className={`w-full ${heightClass} rounded-full overflow-hidden flex ${
           noBets ? "bg-slate-700" : "bg-surface-hover"
         }`}

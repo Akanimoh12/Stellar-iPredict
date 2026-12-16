@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import { FiX } from "react-icons/fi";
 import { useWallet } from "@/hooks/useWallet";
@@ -56,6 +56,8 @@ export default function WalletModal({ isOpen, onClose }: WalletModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [missingWallet, setMissingWallet] = useState<WalletOption | null>(null);
   const [mounted, setMounted] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const previouslyFocused = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -81,6 +83,33 @@ export default function WalletModal({ isOpen, onClose }: WalletModalProps) {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [isOpen, onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    previouslyFocused.current = document.activeElement as HTMLElement;
+    const dialog = dialogRef.current;
+    const focusable = () => dialog?.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), a[href], input, [tabindex]:not([tabindex="-1"])',
+    ) ?? [];
+    focusable()[0]?.focus();
+    const trap = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const items = focusable();
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener("keydown", trap);
+    return () => {
+      document.removeEventListener("keydown", trap);
+      previouslyFocused.current?.focus();
+    };
+  }, [isOpen]);
 
   const handleConnect = useCallback(
     async (wallet: WalletOption) => {
@@ -125,6 +154,10 @@ export default function WalletModal({ isOpen, onClose }: WalletModalProps) {
     >
       {/* Backdrop */}
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="wallet-modal-title"
         className="absolute inset-0 bg-black/70 backdrop-blur-sm"
         onClick={onClose}
         aria-hidden="true"
@@ -139,7 +172,7 @@ export default function WalletModal({ isOpen, onClose }: WalletModalProps) {
       >
         {/* Header */}
         <div className="flex items-center justify-between px-6 pt-6 pb-2">
-          <h3 className="font-heading font-semibold text-lg text-slate-100">
+          <h3 id="wallet-modal-title" className="font-heading font-semibold text-lg text-slate-100">
             Connect Wallet
           </h3>
           <button

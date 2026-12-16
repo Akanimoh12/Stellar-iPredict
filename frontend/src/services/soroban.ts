@@ -5,12 +5,10 @@ import {
   Transaction,
   Contract,
   Networks,
-  Keypair,
   xdr,
   scValToNative,
 } from "@stellar/stellar-sdk";
-import { NETWORK, ADMIN_PUBLIC_KEY, SPONSOR_SECRET_KEY, resolveSorobanUrl } from "@/config/network";
-import { stroopsToXlm } from "@/utils/stroops";
+import { NETWORK, ADMIN_PUBLIC_KEY, resolveSorobanUrl } from "@/config/network";
 import { AppErrorType } from "@/types";
 import type { AppError, TransactionResult } from "@/types";
 import * as cache from "@/services/cache";
@@ -138,6 +136,29 @@ async function pollTransaction(
   );
 }
 
+/**
+ * Ask the server-side `/api/fee-bump` route to wrap an already-signed
+ * transaction in a sponsor-paid fee bump. Returns the signed fee-bump XDR, or
+ * null when no sponsor is configured or the request fails for any reason —
+ * callers fall back to submitting the plain signed transaction (user pays).
+ */
+async function requestFeeBump(signedTxXdr: string, preparedFee: string): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+
+  try {
+    const res = await fetch("/api/fee-bump", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ signedTxXdr, preparedFee }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.sponsored && typeof data.feeBumpXdr === "string" ? data.feeBumpXdr : null;
+  } catch {
+    return null;
+  }
+}
+
 // ── Core: buildAndSendTx ──────────────────────────────────────────────────────
 
 /**
@@ -191,9 +212,6 @@ export async function buildAndSendTx(
       };
     }
 
-    // 5. Read the prepared total fee (inclusion + resource) for the fee-bump cap.
-    const preparedFee = parseInt(prepared.fee, 10);
-
     // 6. Sign the prepared transaction (footprint + resource fee intact).
     const txXdr = prepared.toXDR();
     let signedXdr: string;
@@ -217,28 +235,20 @@ export async function buildAndSendTx(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let txToSubmit: any = parsedTx;
 
-    // Fee Sponsorship: wrap in FeeBumpTransaction — sponsor pays the resource fee,
-    // user pays nothing. The fee bump cap is set to 2× the simulated fee so the
-    // sponsor never overpays and the cap shown in explorers is realistic.
-    if (SPONSOR_SECRET_KEY && parsedTx instanceof Transaction) {
+    // Fee Sponsorship: ask the server to wrap this in a FeeBumpTransaction so
+    // the sponsor pays the resource fee and the user pays nothing. The sponsor
+    // secret key never reaches the browser — it is read and used only in
+    // `/api/fee-bump` (see that route for why). This call signs nothing new on
+    // the user's behalf; it only wraps the transaction the user already signed.
+    if (parsedTx instanceof Transaction) {
       try {
-        const sponsorKeypair = Keypair.fromSecret(SPONSOR_SECRET_KEY);
-        // Bump cap = 2× simulated fee (never more than 0.5 XLM on testnet)
-        const bumpCap = Math.min(
-          Math.ceil(preparedFee * 2),
-          5_000_000 // hard ceiling: 0.5 XLM — prevents runaway fees
-        ).toString();
-        const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
-          sponsorKeypair,
-          bumpCap,
-          parsedTx,
-          getNetworkPassphrase()
-        );
-        feeBumpTx.sign(sponsorKeypair);
-        txToSubmit = feeBumpTx;
-        console.log(`[iPredict] Fee bump applied — sponsor pays up to ${stroopsToXlm(parseInt(bumpCap))} XLM`);
+        const feeBumpXdr = await requestFeeBump(signedXdr, prepared.fee);
+        if (feeBumpXdr) {
+          txToSubmit = TransactionBuilder.fromXDR(feeBumpXdr, getNetworkPassphrase());
+          console.log("[iPredict] Fee bump applied by sponsor");
+        }
       } catch (bumpErr) {
-        console.warn("[iPredict] Fee bump failed, falling back to user-paid:", bumpErr);
+        console.warn("[iPredict] Fee bump request failed, falling back to user-paid:", bumpErr);
       }
     }
 

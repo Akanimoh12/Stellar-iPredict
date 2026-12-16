@@ -18,7 +18,7 @@ interface UseBetResult {
   submit: (
     marketId: number,
     isYes: boolean,
-    amount: number
+    amount: number | string
   ) => Promise<void>;
   result: TransactionResult | null;
   loading: boolean;
@@ -38,7 +38,7 @@ export function useBet(): UseBetResult {
   const inFlightRef = useRef(false);
 
   const submit = useCallback(
-    async (marketId: number, isYes: boolean, amount: number) => {
+    async (marketId: number, isYes: boolean, amount: number | string) => {
       if (inFlightRef.current) return;
       if (!publicKey) {
         setError("Wallet not connected");

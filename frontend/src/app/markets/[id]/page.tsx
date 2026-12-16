@@ -37,9 +37,18 @@ function getStatusBadge(market: { resolved: boolean; outcome: boolean; cancelled
   return { variant: "active" as const, label: "Active" };
 }
 
+/** Market ids are positive integers. Rejects "abc" (NaN), "1.5" (fraction) and "-1". */
+function parseMarketId(raw: string | undefined): number | null {
+  if (!raw || !/^\d+$/.test(raw)) return null;
+  const id = Number(raw);
+  return Number.isSafeInteger(id) && id >= 1 ? id : null;
+}
+
 export default function MarketDetailPage() {
   const params = useParams<{ id: string }>();
-  const marketId = Number(params.id);
+  // An invalid id (non-digits, a fraction, zero/negative) becomes NaN, which the
+  // data hooks below already treat as "nothing to fetch" via their falsy checks.
+  const marketId = parseMarketId(params.id) ?? NaN;
   const { market: rawMarket, userBet, loading, error, refetch } = useMarket(marketId);
   const { liveUpdate } = useLiveMarketFeed(marketId);
 
@@ -154,11 +163,14 @@ export default function MarketDetailPage() {
   }
 
   if (error || !market) {
+    const invalidId = Number.isNaN(marketId);
     return (
       <div className="max-w-4xl mx-auto px-4 py-12">
         <div className="card text-center py-10">
           <p className="text-accent-red mb-2">Failed to load market</p>
-          <p className="text-sm text-slate-500">{error || "Market not found"}</p>
+          <p className="text-sm text-slate-500">
+            {invalidId ? "Invalid market ID" : error || "Market not found"}
+          </p>
           <Link href="/markets" className="btn-secondary text-sm mt-4 inline-flex items-center gap-2">
             <FiArrowLeft className="w-4 h-4" /> Back to Markets
           </Link>

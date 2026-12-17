@@ -98,6 +98,11 @@ export const ROUTE_CACHE_POLICIES: readonly RouteCachePolicy[] = Object.freeze([
     pattern: /^\/api\/leaderboard$/,
     getHeader: () => cacheControlPublic(CACHE_TTLS.leaderboardTop20),
   },
+  // Market Search
+  {
+    pattern: /^\/api\/markets\/search$/,
+    getHeader: () => cacheControlPublic(CACHE_TTLS.marketsSearch),
+  },
   // Market Resolution Status
   {
     pattern: /^\/(resolution-status|api\/markets\/resolution-status)$/,

@@ -23,6 +23,7 @@ request.
 | Method / path | requests | window |
 |---------------|----------|--------|
 | `GET /api/markets` | 60 | 60s |
+| `GET /api/markets/search` | 60 | 60s |
 | `GET /api/markets/:id` | 120 | 60s |
 | `POST /api/oracle/*` | 10 | 60s |
 | default (everything else) | 30 | 60s |
@@ -36,6 +37,7 @@ Read-heavy endpoints use a Redis cache-aside layer (`backend/src/cache/`):
 | `GET /api/markets` (all) | `ipredict:v1:markets:list:all:all:newest:1:20` | 30s |
 | `GET /api/markets` (active) | `ipredict:v1:markets:list:active:all:newest:1:20` | 15s |
 | `GET /api/markets/:id` | `ipredict:v1:market:42` | 30s |
+| `GET /api/markets/search` | `ipredict:v1:markets:search:<query>:1:20` | 30s |
 | `GET /api/leaderboard` | `ipredict:v1:leaderboard:points:20:0` | 60s |
 | `GET /api/stats` | `ipredict:v1:stats:global` | 60s |
 

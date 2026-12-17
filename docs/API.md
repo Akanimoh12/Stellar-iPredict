@@ -99,6 +99,7 @@ no such route is currently registered, so no endpoint requires a token today.
 - `GET /api/leaderboard` — Leaderboard rankings
 - `GET /api/markets` — List markets with filtering, sorting and pagination
 - `GET /api/markets/resolution-status` — Whether market resolution is currently delayed
+- `GET /api/markets/search` — Search markets by keyword in the question text
 - `GET /api/markets/unmappable` — Open markets that may be unresolvable, soonest to expire first
 - `GET /api/markets/{id}` — Get details of a market from its ID
 - `GET /api/markets/{id}/bets` — List bets for a market, paginated
@@ -201,6 +202,31 @@ Whether market resolution is currently delayed
 | Status | Description | Body |
 |--------|-------------|------|
 | 200 | Default Response | object |
+
+---
+
+### GET /api/markets/search
+
+Full-text search over market questions, ranked by relevance. Returns the same market shape as the list endpoint.
+
+**Tags:** markets
+
+**Authentication:** none.
+
+**Parameters:**
+
+| Name | In | Type | Required | Description |
+|------|----|------|----------|-------------|
+| `q` | query | string | yes | Search keywords. Required, non-empty, and at most 100 characters after trimming. |
+| `page` | query | integer | no | Page number (1-indexed). (page - 1) × limit must not exceed 10000; use cursor-based pagination for deeper results. |
+| `limit` | query | integer | no | Results per page (maximum 100) |
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Default Response | object |
+| 400 | Default Response | object |
 
 ---
 

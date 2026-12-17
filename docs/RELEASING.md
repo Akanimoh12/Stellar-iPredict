@@ -291,6 +291,31 @@ A fix that cannot wait for the next planned release:
 
 ## Rolling back
 
+### Contract WASM hash manifest (#1168)
+
+`contracts/wasm-hashes.txt` is the committed manifest of SHA-256 hashes for
+the reproducible WASM builds of every contract crate, built with the toolchain
+pinned in `contracts/rust-toolchain.toml`. A line is either
+`<crate> <sha256-hex>` (pinned) or `<crate> UNPINNED`.
+
+CI (`Contracts (Rust)` job) builds the workspace WASM and runs
+`scripts/verify-wasm-hashes.sh` against the manifest, so the build fails when
+contract source changes without the manifest being updated — the deployed
+bytecode stays auditable from source. When a crate has not been pinned yet,
+the check only warns for that crate.
+
+After any contract change, regenerate and commit the manifest together with
+the source change:
+
+```bash
+cd contracts
+cargo build --release --target wasm32-unknown-unknown --workspace
+sha256sum target/wasm32-unknown-unknown/release/*.wasm
+```
+
+The same check runs locally through `scripts/verify-all.sh` when a build is
+present.
+
 Roll back code, not schema. The procedure, including what to do when a migration
 is not backward compatible, is
 [Rollback procedure](DEPLOYMENT-GUIDE.md#rollback-procedure). Rolling forward

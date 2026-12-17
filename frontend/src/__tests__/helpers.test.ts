@@ -35,7 +35,7 @@ describe("formatXLM", () => {
 
   it("handles very large amounts", () => {
     // 1 billion XLM
-    expect(formatXLM(1_000_000_000_0000000n)).toBe("1000000000 XLM");
+    expect(formatXLM(1_000_000_000_0000000n)).toBe("1,000,000,000 XLM");
   });
 
   it("handles negative fractional values", () => {

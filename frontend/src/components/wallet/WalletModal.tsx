@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { FiX } from "react-icons/fi";
 import { useWallet } from "@/hooks/useWallet";
 import type { WalletType } from "@/wallet/types";
+import { t } from "@/i18n";
 
 interface WalletOption {
   id: WalletType;
@@ -17,19 +18,19 @@ const WALLETS: WalletOption[] = [
   {
     id: "freighter",
     name: "Freighter",
-    description: "Stellar browser extension",
+    description: t.wallet.descriptions.freighter,
     icon: "F",
   },
   {
     id: "xbull",
     name: "xBull",
-    description: "Advanced Stellar wallet",
+    description: t.wallet.descriptions.xbull,
     icon: "X",
   },
   {
     id: "albedo",
     name: "Albedo",
-    description: "Web-based Stellar wallet",
+    description: t.wallet.descriptions.albedo,
     icon: "A",
   },
 ];
@@ -125,7 +126,7 @@ export default function WalletModal({ isOpen, onClose }: WalletModalProps) {
             ? err.message
             : typeof err === "object" && err !== null && "message" in err && typeof err.message === "string"
               ? err.message
-              : "Failed to connect wallet";
+              : t.wallet.connectFailed;
         setError(message);
         if (message.toLowerCase().includes("not installed")) setMissingWallet(wallet);
       } finally {
@@ -173,19 +174,19 @@ export default function WalletModal({ isOpen, onClose }: WalletModalProps) {
         {/* Header */}
         <div className="flex items-center justify-between px-6 pt-6 pb-2">
           <h3 id="wallet-modal-title" className="font-heading font-semibold text-lg text-slate-100">
-            Connect Wallet
+            {t.wallet.connect}
           </h3>
           <button
             onClick={onClose}
             className="p-2 rounded-lg text-slate-500 hover:text-white hover:bg-surface-hover transition-colors"
-            aria-label="Close"
+            aria-label={t.common.close}
           >
             <FiX className="w-5 h-5" />
           </button>
         </div>
 
         <p className="px-6 text-sm text-slate-500 mb-4">
-          Choose a wallet to connect to iPredict.
+          {t.wallet.choose}
         </p>
 
         {/* Error banner */}
@@ -199,7 +200,7 @@ export default function WalletModal({ isOpen, onClose }: WalletModalProps) {
                 target="_blank"
                 rel="noreferrer"
               >
-                Install {missingWallet.name}
+                {t.wallet.install(missingWallet.name)}
               </a>
             )}
           </div>

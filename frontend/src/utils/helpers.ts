@@ -1,34 +1,45 @@
-import { STROOPS_PER_XLM } from "@/utils/stroops";
+import { locale, t } from "@/i18n";
 
 // ── Pure Utility Functions ────────────────────────────────────────────────────
 
-/**
- * Convert stroops (bigint) to human-readable XLM string.
- * Example: 1234567890n → "123.456789 XLM"
- */
-export function formatXLM(stroops: bigint): string {
-  const isNegative = stroops < 0n;
-  const abs = isNegative ? -stroops : stroops;
-  const whole = abs / STROOPS_PER_XLM;
-  const fractional = abs % STROOPS_PER_XLM;
-  const fracStr = fractional.toString().padStart(7, "0").replace(/0+$/, "");
-  const sign = isNegative ? "-" : "";
+// Intl formatters are costly to build, so each digit range is created once.
+const numberFormats = new Map<string, Intl.NumberFormat>();
 
-  if (fracStr.length === 0) {
-    return `${sign}${whole} XLM`;
+/**
+ * Format a number for the active locale. Decimal strings are formatted exactly.
+ * O(d) time in the digit count; O(1) space (bounded formatter cache).
+ */
+export function formatNumber(
+  value: number | bigint | Intl.StringNumericLiteral,
+  minDigits = 0,
+  maxDigits = Math.max(minDigits, 3)
+): string {
+  const key = `${minDigits}:${maxDigits}`;
+  let format = numberFormats.get(key);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: minDigits,
+      maximumFractionDigits: maxDigits,
+    });
+    numberFormats.set(key, format);
   }
-  return `${sign}${whole}.${fracStr} XLM`;
+  return format.format(value);
 }
 
 /**
- * Format a number (already in XLM units) to a display string.
- * Example: 12.5 → "12.50 XLM", 0 → "0 XLM"
+ * Convert stroops (bigint) to human-readable XLM string, exact to 1 stroop.
+ * Example: 12345678900n → "1,234.56789 XLM" (en)
+ */
+export function formatXLM(stroops: bigint): string {
+  return `${formatNumber(`${stroops}E-7` as Intl.StringNumericLiteral, 0, 7)} XLM`;
+}
+
+/**
+ * Format a number (already in XLM units) with up to 2 decimal places.
+ * Example: 12.5 → "12.5 XLM" (en)
  */
 export function displayXLM(xlm: number): string {
-  if (xlm === 0) return "0 XLM";
-  // Show up to 2 decimal places, trim trailing zeros
-  const formatted = xlm.toFixed(2).replace(/\.?0+$/, "");
-  return `${formatted} XLM`;
+  return `${formatNumber(xlm, 0, 2)} XLM`;
 }
 
 /**
@@ -60,7 +71,7 @@ export function timeUntil(timestamp: number): string {
   const now = Math.floor(Date.now() / 1000);
   const diff = timestamp - now;
 
-  if (diff <= 0) return "Ended";
+  if (diff <= 0) return t.status.ended;
 
   const days = Math.floor(diff / 86400);
   const hours = Math.floor((diff % 86400) / 3600);
@@ -74,17 +85,27 @@ export function timeUntil(timestamp: number): string {
   return `${seconds}s`;
 }
 
+const dateFormat = new Intl.DateTimeFormat(locale, {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const timeFormat = new Intl.DateTimeFormat(locale, { timeStyle: "medium" });
+
 /**
  * Format a Unix timestamp to a locale-aware date string.
  */
 export function formatDate(timestamp: number): string {
-  return new Date(timestamp * 1000).toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return dateFormat.format(timestamp * 1000);
+}
+
+/**
+ * Format a Unix timestamp to a locale-aware time of day.
+ */
+export function formatTime(timestamp: number): string {
+  return timeFormat.format(timestamp * 1000);
 }
 
 /**
@@ -123,8 +144,7 @@ export function calculateOdds(
  * Example: 200 → "2%", 150 → "1.5%"
  */
 export function bpsToPercent(bps: number): string {
-  const pct = bps / 100;
-  return pct % 1 === 0 ? `${pct}%` : `${pct}%`;
+  return `${formatNumber(bps / 100, 0, 2)}%`;
 }
 
 /**

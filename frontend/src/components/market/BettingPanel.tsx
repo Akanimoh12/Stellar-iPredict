@@ -6,7 +6,7 @@ import type { Market, Bet } from "@/types";
 import { useWallet } from "@/hooks/useWallet";
 import { useBet, type TxStage } from "@/hooks/useBet";
 import { useToast } from "@/hooks/useToast";
-import { calculatePayout, calculateOdds } from "@/utils/helpers";
+import { calculatePayout, calculateOdds, formatNumber, bpsToPercent } from "@/utils/helpers";
 import {
   WIN_POINTS,
   LOSE_POINTS,
@@ -18,6 +18,7 @@ import {
 } from "@/config/network";
 import TxProgress from "@/components/ui/TxProgress";
 import ShareBetButton from "@/components/social/ShareBetButton";
+import { t } from "@/i18n";
 
 const QUICK_AMOUNTS = [1, 5, 10, 50, 100];
 
@@ -145,7 +146,7 @@ export default function BettingPanel({
 
   const profit = payout - (userBet?.isYes === side ? userBet.amount : 0) - netAmount;
   const profitPercent =
-    netAmount > 0 ? ((profit / netAmount) * 100).toFixed(0) : "0";
+    netAmount > 0 ? formatNumber((profit / netAmount) * 100, 0, 0) : "0";
 
   // Step 1: show the summary. Nothing is sent to the wallet yet.
   const requestConfirm = () => {
@@ -180,7 +181,7 @@ export default function BettingPanel({
   useEffect(() => {
     if (stage === "confirmed" && prevStageRef.current !== "confirmed") {
       setShowShare(true);
-      showToast(`Bet of ${amount} XLM on ${side ? "YES" : "NO"} placed!`, "success");
+      showToast(t.betting.placedToast(formatNumber(amount, 0, 7), side ? t.common.yes : t.common.no), "success");
       onSuccess?.();
     } else if (stage === "failed" && prevStageRef.current !== "failed" && error) {
       showToast(error, "error");
@@ -199,27 +200,26 @@ export default function BettingPanel({
 
   const hasExistingBet = userBet !== null;
   const oppositeDisabled = hasExistingBet;
-  const heldSide = userBet?.isYes ? "YES" : "NO";
-  const lockedSide = userBet?.isYes ? "NO" : "YES";
+  const heldSide = userBet?.isYes ? t.common.yes : t.common.no;
+  const lockedSide = userBet?.isYes ? t.common.no : t.common.yes;
 
   return (
     <div className="card space-y-5">
       <h3 className="font-heading font-semibold text-lg text-slate-100">
-        Place Your Bet
+        {t.betting.title}
       </h3>
 
       {/* Existing position */}
       {hasExistingBet && (
         <div className="px-4 py-3 rounded-xl bg-primary-600/10 border border-primary-600/20 text-sm">
           <span className="text-primary-400 font-medium">
-            Your position: {userBet.amount.toFixed(2)} XLM on{" "}
-            {userBet.isYes ? "YES" : "NO"}
+            {t.betting.position(formatNumber(userBet.amount, 2), heldSide)}
           </span>
         </div>
       )}
 
       {/* YES / NO choices */}
-      <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Betting side">
+      <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label={t.betting.sideGroup}>
         <button
           role="radio"
           aria-checked={side === true}
@@ -232,10 +232,10 @@ export default function BettingPanel({
                 ? "bg-surface-hover text-slate-600 border border-surface-border cursor-not-allowed"
                 : "bg-surface-card text-slate-400 border border-surface-border hover:border-accent-green/50 hover:text-accent-green"
           }`}
-          title={oppositeDisabled && !side ? `You already bet ${userBet!.isYes ? "YES" : "NO"} on this market` : undefined}
+          title={oppositeDisabled && !side ? t.betting.alreadyBet(heldSide) : undefined}
           aria-describedby={oppositeDisabled && !side ? "opposite-side-note" : undefined}
         >
-          YES ({side === true && netAmount > 0 ? projectedOdds.yesPercent : yesPercent}%)
+          {t.common.yes} ({side === true && netAmount > 0 ? projectedOdds.yesPercent : yesPercent}%)
         </button>
         <button
           role="radio"
@@ -249,10 +249,10 @@ export default function BettingPanel({
                 ? "bg-surface-hover text-slate-600 border border-surface-border cursor-not-allowed"
                 : "bg-surface-card text-slate-400 border border-surface-border hover:border-accent-red/50 hover:text-accent-red"
           }`}
-          title={oppositeDisabled && side ? `You already bet ${userBet!.isYes ? "YES" : "NO"} on this market` : undefined}
+          title={oppositeDisabled && side ? t.betting.alreadyBet(heldSide) : undefined}
           aria-describedby={oppositeDisabled && side ? "opposite-side-note" : undefined}
         >
-          NO ({side === false && netAmount > 0 ? projectedOdds.noPercent : noPercent}%)
+          {t.common.no} ({side === false && netAmount > 0 ? projectedOdds.noPercent : noPercent}%)
         </button>
       </div>
 
@@ -263,14 +263,13 @@ export default function BettingPanel({
           role="note"
           className="text-xs leading-snug text-amber-400"
         >
-          A market only accepts one side per wallet. You hold {heldSide} here, so{" "}
-          {lockedSide} is locked and you can only add to {heldSide}.
+          {t.betting.oneSideNote(heldSide, lockedSide)}
         </p>
       )}
 
       {/* Amount input */}
       <div className="space-y-2">
-        <label className="text-xs text-slate-500 font-medium">Amount (XLM)</label>
+        <label className="text-xs text-slate-500 font-medium">{t.betting.amountLabel}</label>
         <div className="relative">
           <input
             type="number"
@@ -307,32 +306,31 @@ export default function BettingPanel({
             }
             className="flex-1 py-1.5 rounded-lg text-xs font-medium bg-primary-600/15 border border-primary-600/30 text-primary-400 hover:bg-primary-600/25 transition-colors disabled:opacity-50"
           >
-            MAX
+            {t.betting.max}
           </button>
         </div>
 
         {/* Wallet balance */}
         {balanceLoading ? (
           <p className="text-xs text-slate-600" role="status">
-            Balance: loading…
+            {t.betting.balanceLoading}
           </p>
         ) : (
           <p className="text-xs text-slate-600">
-            Balance: {balance.toFixed(2)} XLM
+            {t.betting.balance(formatNumber(balance, 2))}
             <span className="text-slate-700">
-              {" "}· {spendable.toFixed(2)} bettable
+              {" "}{t.betting.bettable(formatNumber(spendable, 2))}
             </span>
           </p>
         )}
         {connected && isActive && !balanceLoading && !canAffordMinBet && (
           <p className="text-xs text-slate-500">
-            Not enough bettable XLM to cover the {MIN_BET_XLM} XLM minimum bet once
-            the account reserve is kept back.
+            {t.betting.belowMinimumBalance(MIN_BET_XLM)}
           </p>
         )}
         {userBetCount > 0 && !betLimitReached && (
           <p className="text-xs text-slate-600">
-            {userBetCount} of {MAX_BETS_PER_USER} bets placed on this market
+            {t.betting.betsPlaced(userBetCount, MAX_BETS_PER_USER)}
           </p>
         )}
       </div>
@@ -342,11 +340,11 @@ export default function BettingPanel({
         <div className="space-y-2 px-4 py-3 rounded-xl bg-surface/60 border border-surface-border">
           {/* Live Odds Preview */}
           <div className="flex items-center justify-between text-sm">
-            <span className="text-slate-400 font-medium">Live odds preview</span>
+            <span className="text-slate-400 font-medium">{t.betting.liveOdds}</span>
             <span className="text-slate-200 font-medium">
               {side ? (
                 <>
-                  YES {yesPercent}%{" "}
+                  {t.common.yes} {yesPercent}%{" "}
                   <span className="text-accent-green">
                     → {projectedOdds.yesPercent}%
                   </span>
@@ -358,7 +356,7 @@ export default function BettingPanel({
                 </>
               ) : (
                 <>
-                  NO {noPercent}%{" "}
+                  {t.common.no} {noPercent}%{" "}
                   <span className="text-accent-green">
                     → {projectedOdds.noPercent}%
                   </span>
@@ -374,40 +372,38 @@ export default function BettingPanel({
 
           <div className="flex items-center justify-between text-sm">
             <span className="text-slate-500">
-              Platform fee ({TOTAL_FEE_BPS / 100}%)
+              {t.betting.platformFee(bpsToPercent(TOTAL_FEE_BPS))}
             </span>
-            <span className="text-slate-400">{feeAmount.toFixed(2)} XLM</span>
+            <span className="text-slate-400">{formatNumber(feeAmount, 2)} XLM</span>
           </div>
           <div className="flex items-center justify-between text-sm">
-            <span className="text-slate-500">You bet (net)</span>
-            <span className="text-slate-300 font-medium">{netAmount.toFixed(2)} XLM</span>
+            <span className="text-slate-500">{t.betting.netBet}</span>
+            <span className="text-slate-300 font-medium">{formatNumber(netAmount, 2)} XLM</span>
           </div>
           <div className="flex items-center justify-between text-sm">
-            <span className="text-slate-500">If you win</span>
+            <span className="text-slate-500">{t.betting.ifYouWin}</span>
             <span className="text-accent-green font-medium">
-              {payout.toFixed(2)} XLM (+{profitPercent}%)
+              {formatNumber(payout, 2)} XLM (+{profitPercent}%)
             </span>
           </div>
           <div className="flex items-center justify-between text-sm">
-            <span className="text-slate-500">Effective payout rate</span>
+            <span className="text-slate-500">{t.betting.payoutRate}</span>
             <span className="text-slate-300 font-medium">
-              {netAmount > 0 ? `${(payout / netAmount).toFixed(2)}x` : "-"}
+              {netAmount > 0 ? `${formatNumber(payout / netAmount, 2)}x` : "-"}
             </span>
           </div>
           <div className="border-t border-surface-border my-1" />
           <div className="flex items-center justify-between text-xs text-slate-600">
-            <span>Network fee</span>
-            <span>{hasExistingBet ? "~0.003 XLM" : "~0.14 XLM first bet"}</span>
+            <span>{t.betting.networkFee}</span>
+            <span>{hasExistingBet ? t.betting.networkFeeRepeat : t.betting.networkFeeFirst}</span>
           </div>
           {!hasExistingBet && (
             <p className="text-[11px] leading-snug text-slate-600">
-              Your first bet on a market includes a one-time on-chain storage fee
-              (~0.14 XLM, paid to the Stellar network). Every bet after that on
-              this market is near-free (~0.003 XLM).
+              {t.betting.storageFeeNote}
             </p>
           )}
           <div className="text-xs text-slate-500">
-            Win: {WIN_POINTS} pts + {WIN_TOKENS} IPRED &nbsp;|&nbsp; Lose: {LOSE_POINTS} pts + {LOSE_TOKENS} IPRED
+            {t.betting.rewards(WIN_POINTS, WIN_TOKENS, LOSE_POINTS, LOSE_TOKENS)}
           </div>
         </div>
       )}
@@ -417,24 +413,23 @@ export default function BettingPanel({
         <div role="alert" className="flex items-start gap-2 text-xs text-accent-red">
           <FiAlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
           <span>
-            You have reached the limit of {MAX_BETS_PER_USER} bets on this market.
+            {t.betting.limitReachedMessage(MAX_BETS_PER_USER)}
           </span>
         </div>
       )}
       {amountStr && !isMinValid && (
         <div className="flex items-center gap-2 text-xs text-accent-red">
           <FiAlertCircle className="w-3.5 h-3.5 shrink-0" />
-          Minimum bet is 1 XLM
+          {t.betting.minimumBet(MIN_BET_XLM)}
         </div>
       )}
       {amountStr && isMinValid && !isBalanceValid && (
         <div className="flex items-start gap-2 text-xs text-accent-red">
           <FiAlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
           <span>
-            Insufficient balance. You can bet up to{" "}
-            <span className="font-medium">{spendable.toFixed(2)} XLM</span> —
-            Stellar keeps ~{RESERVE_BUFFER_XLM} XLM locked as the account reserve
-            and network fee.
+            {t.betting.insufficientBefore}{" "}
+            <span className="font-medium">{formatNumber(spendable, 2)} XLM</span>{" "}
+            {t.betting.insufficientAfter(formatNumber(RESERVE_BUFFER_XLM))}
           </span>
         </div>
       )}
@@ -460,42 +455,42 @@ export default function BettingPanel({
           className="space-y-3 px-4 py-4 rounded-xl bg-surface/80 border border-primary-600/40"
         >
           <p id="bet-confirm-title" className="text-sm font-semibold text-slate-100">
-            Confirm your bet
+            {t.betting.confirmTitle}
           </p>
           <dl className="space-y-1.5 text-sm">
             <div className="flex items-center justify-between">
-              <dt className="text-slate-500">Side</dt>
+              <dt className="text-slate-500">{t.betting.side}</dt>
               <dd className={`font-medium ${side ? "text-accent-green" : "text-accent-red"}`}>
-                {side ? "YES" : "NO"}
+                {side ? t.common.yes : t.common.no}
               </dd>
             </div>
             <div className="flex items-center justify-between">
-              <dt className="text-slate-500">Amount</dt>
-              <dd className="text-slate-200 font-medium">{amount.toFixed(2)} XLM</dd>
+              <dt className="text-slate-500">{t.betting.amount}</dt>
+              <dd className="text-slate-200 font-medium">{formatNumber(amount, 2)} XLM</dd>
             </div>
             <div className="flex items-center justify-between">
-              <dt className="text-slate-500">Platform fee ({TOTAL_FEE_BPS / 100}%)</dt>
-              <dd className="text-slate-400">{feeAmount.toFixed(2)} XLM</dd>
+              <dt className="text-slate-500">{t.betting.platformFee(bpsToPercent(TOTAL_FEE_BPS))}</dt>
+              <dd className="text-slate-400">{formatNumber(feeAmount, 2)} XLM</dd>
             </div>
             <div className="flex items-center justify-between">
-              <dt className="text-slate-500">Staked after fee</dt>
-              <dd className="text-slate-300">{netAmount.toFixed(2)} XLM</dd>
+              <dt className="text-slate-500">{t.betting.stakedAfterFee}</dt>
+              <dd className="text-slate-300">{formatNumber(netAmount, 2)} XLM</dd>
             </div>
             <div className="flex items-center justify-between">
-              <dt className="text-slate-500">Expected payout if you win</dt>
-              <dd className="text-accent-green font-medium">{payout.toFixed(2)} XLM</dd>
+              <dt className="text-slate-500">{t.betting.expectedPayout}</dt>
+              <dd className="text-accent-green font-medium">{formatNumber(payout, 2)} XLM</dd>
             </div>
           </dl>
           {!hasExistingBet && (
             <p className="text-[11px] leading-snug text-amber-400">
-              One side per market: after this bet you can add more to{" "}
-              {side ? "YES" : "NO"}, but you cannot bet {side ? "NO" : "YES"} on
-              this market.
+              {t.betting.oneSideWarning(
+                side ? t.common.yes : t.common.no,
+                side ? t.common.no : t.common.yes
+              )}
             </p>
           )}
           <p className="text-[11px] leading-snug text-slate-600">
-            Your wallet will ask you to sign next. The network fee is about{" "}
-            {hasExistingBet ? "0.003 XLM" : "0.14 XLM on your first bet on this market"}.
+            {hasExistingBet ? t.betting.signNoticeRepeat : t.betting.signNoticeFirst}
           </p>
           <div className="grid grid-cols-2 gap-3">
             <button
@@ -505,7 +500,7 @@ export default function BettingPanel({
               aria-busy={isBusy}
               className="w-full btn-secondary py-2.5 text-sm disabled:opacity-50"
             >
-              Cancel
+              {t.common.cancel}
             </button>
             <button
               type="button"
@@ -514,7 +509,7 @@ export default function BettingPanel({
               aria-busy={isSubmitting}
               className="w-full btn-primary py-2.5 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {isSubmitting ? "Signing..." : "Confirm & sign"}
+              {isSubmitting ? t.betting.signing : t.betting.confirmAndSign}
             </button>
           </div>
         </div>
@@ -528,23 +523,23 @@ export default function BettingPanel({
           className="w-full btn-primary py-3 text-base disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {!connected
-            ? "Connect Wallet"
+            ? t.wallet.connect
             : !isActive
-              ? "Market Closed"
+              ? t.betting.marketClosed
               : balanceLoading
-                ? "Loading balance…"
+                ? t.betting.loadingBalance
                 : betLimitReached
-                  ? "Bet limit reached"
+                  ? t.betting.limitReached
                   : isBusy
-                    ? "Processing..."
+                    ? t.betting.processing
                     : hasExistingBet
-                      ? "Increase Position"
-                      : "Place Bet"}
+                      ? t.betting.increasePosition
+                      : t.betting.placeBet}
         </button>
       ) : showShare ? (
         <div className="space-y-3">
           <div className="text-center text-sm text-accent-green font-medium">
-            Bet placed successfully!
+            {t.betting.success}
           </div>
           <ShareBetButton
             question={market.question}
@@ -562,7 +557,7 @@ export default function BettingPanel({
             }}
             className="w-full btn-secondary py-2.5 text-sm"
           >
-            Place Another Bet
+            {t.betting.another}
           </button>
         </div>
       ) : null}

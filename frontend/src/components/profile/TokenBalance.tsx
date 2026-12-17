@@ -1,5 +1,7 @@
 import React from "react";
 import { FiHexagon } from "react-icons/fi";
+import { formatNumber } from "@/utils/helpers";
+import { t } from "@/i18n";
 
 interface TokenBalanceProps {
   balance: number;
@@ -16,11 +18,11 @@ export default function TokenBalance({ balance, symbol = "IPRED" }: TokenBalance
       <div className="relative">
         <div className="flex items-center gap-2 mb-1">
           <FiHexagon className="w-4 h-4 text-accent-green" />
-          <span className="text-sm text-slate-400">{symbol} Balance</span>
+          <span className="text-sm text-slate-400">{t.profile.tokenBalance(symbol)}</span>
         </div>
         <div className="flex items-baseline gap-2">
           <p className="text-3xl font-heading font-bold text-white">
-            {safeBalance.toLocaleString()}
+            {formatNumber(safeBalance)}
           </p>
           <span className="text-sm font-medium text-accent-green">{symbol}</span>
         </div>

@@ -3,6 +3,7 @@
 import React from "react";
 import { FiCheck, FiX } from "react-icons/fi";
 import Spinner from "./Spinner";
+import { t } from "@/i18n";
 
 type TxStep = "building" | "signing" | "submitting" | "confirmed" | "failed";
 
@@ -11,10 +12,10 @@ interface TxProgressProps {
 }
 
 const STEPS: { key: TxStep; label: string }[] = [
-  { key: "building", label: "Building" },
-  { key: "signing", label: "Signing" },
-  { key: "submitting", label: "Submitting" },
-  { key: "confirmed", label: "Confirmed" },
+  { key: "building", label: t.ui.txSteps.building },
+  { key: "signing", label: t.ui.txSteps.signing },
+  { key: "submitting", label: t.ui.txSteps.submitting },
+  { key: "confirmed", label: t.ui.txSteps.confirmed },
 ];
 
 function getStepIndex(step: TxStep): number {
@@ -28,7 +29,7 @@ export default function TxProgress({ step }: TxProgressProps) {
         <div className="w-6 h-6 rounded-full bg-accent-red/20 flex items-center justify-center shrink-0">
           <FiX className="w-3.5 h-3.5 text-accent-red" />
         </div>
-        <span className="text-sm font-medium text-accent-red">Transaction Failed</span>
+        <span className="text-sm font-medium text-accent-red">{t.ui.txFailed}</span>
       </div>
     );
   }

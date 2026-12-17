@@ -10,7 +10,8 @@ import Spinner from "@/components/ui/Spinner";
 import TxProgress from "@/components/ui/TxProgress";
 import EmptyState from "@/components/ui/EmptyState";
 import { FiCheck, FiX, FiClock } from "react-icons/fi";
-import { timeUntil } from "@/utils/helpers";
+import { timeUntil, formatNumber } from "@/utils/helpers";
+import { t } from "@/i18n";
 
 export default function ResolveMarketPanel() {
   const { publicKey, signTransaction } = useWallet();
@@ -33,7 +34,7 @@ export default function ResolveMarketPanel() {
       const pending = all.filter((m) => !m.resolved && !m.cancelled);
       setMarkets(pending);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load markets");
+      setError(err instanceof Error ? err.message : t.admin.loadMarketsFailed);
     } finally {
       setLoading(false);
     }
@@ -53,7 +54,7 @@ export default function ResolveMarketPanel() {
         const result = await resolveMarket(publicKey, marketId, outcome, signTransaction);
         if (result.success) {
           setTxState((prev) => ({ ...prev, [marketId]: { stage: "confirmed" } }));
-          showToast(`Market resolved as ${outcome ? "YES" : "NO"}`, "success");
+          showToast(t.admin.resolvedToast(outcome ? t.common.yes : t.common.no), "success");
           // Remove from list after short delay
           setTimeout(() => {
             setMarkets((prev) => prev.filter((m) => m.id !== marketId));
@@ -76,7 +77,7 @@ export default function ResolveMarketPanel() {
             next.delete(marketId);
             return next;
           });
-          const msg = result.error || "Failed to resolve market";
+          const msg = result.error || t.admin.resolveFailed;
           setTxState((prev) => ({
             ...prev,
             [marketId]: { stage: "failed", error: msg },
@@ -90,7 +91,7 @@ export default function ResolveMarketPanel() {
           next.delete(marketId);
           return next;
         });
-        const msg = err instanceof Error ? err.message : "Unknown error";
+        const msg = err instanceof Error ? err.message : t.common.unknownError;
         setTxState((prev) => ({
           ...prev,
           [marketId]: {
@@ -114,7 +115,7 @@ export default function ResolveMarketPanel() {
         const result = await cancelMarket(publicKey, marketId, signTransaction);
         if (result.success) {
           setTxState((prev) => ({ ...prev, [marketId]: { stage: "confirmed" } }));
-          showToast("Market cancelled", "success");
+          showToast(t.admin.cancelledToast, "success");
           setTimeout(() => {
             setMarkets((prev) => prev.filter((m) => m.id !== marketId));
             setTxState((prev) => {
@@ -136,7 +137,7 @@ export default function ResolveMarketPanel() {
             next.delete(marketId);
             return next;
           });
-          const msg = result.error || "Failed to cancel market";
+          const msg = result.error || t.admin.cancelFailed;
           setTxState((prev) => ({
             ...prev,
             [marketId]: { stage: "failed", error: msg },
@@ -154,7 +155,7 @@ export default function ResolveMarketPanel() {
           ...prev,
           [marketId]: {
             stage: "failed",
-            error: err instanceof Error ? err.message : "Unknown error",
+            error: err instanceof Error ? err.message : t.common.unknownError,
           },
         }));
       }
@@ -165,7 +166,7 @@ export default function ResolveMarketPanel() {
   if (loading) {
     return (
       <div className="card">
-        <h3 className="font-heading font-semibold text-lg mb-4">Pending Resolutions</h3>
+        <h3 className="font-heading font-semibold text-lg mb-4">{t.admin.pendingResolutions}</h3>
         <div className="flex justify-center py-8">
           <Spinner size="lg" />
         </div>
@@ -176,12 +177,12 @@ export default function ResolveMarketPanel() {
   return (
     <div className="card">
       <div className="flex items-center justify-between mb-5">
-        <h3 className="font-heading font-semibold text-lg">Pending Resolutions</h3>
+        <h3 className="font-heading font-semibold text-lg">{t.admin.pendingResolutions}</h3>
         <button
           onClick={fetchMarkets}
           className="text-xs text-primary-400 hover:text-primary-300 transition-colors"
         >
-          Refresh
+          {t.common.refresh}
         </button>
       </div>
 
@@ -189,8 +190,8 @@ export default function ResolveMarketPanel() {
 
       {markets.length === 0 ? (
         <EmptyState
-          title="No pending markets"
-          description="All markets have been resolved."
+          title={t.admin.noPendingTitle}
+          description={t.admin.noPendingDescription}
           icon={FiCheck}
         />
       ) : (
@@ -213,20 +214,20 @@ export default function ResolveMarketPanel() {
                     <div className="flex items-center gap-3 mt-1.5 text-xs text-slate-500">
                       <span className="flex items-center gap-1">
                         <FiClock className="w-3 h-3" />
-                        {isPast ? "Ended" : timeUntil(market.endTime)}
+                        {isPast ? t.status.ended : timeUntil(market.endTime)}
                       </span>
                       <span>
-                        {market.betCount} bet{market.betCount !== 1 ? "s" : ""}
+                        {t.admin.betCount(market.betCount)}
                       </span>
                       <span>
-                        {(market.totalYes + market.totalNo).toFixed(1)} XLM
+                        {formatNumber(market.totalYes + market.totalNo, 1)} XLM
                       </span>
                     </div>
                   </div>
 
                   {!isPast && (
                     <span className="px-2 py-0.5 rounded-md bg-yellow-500/15 text-yellow-400 text-xs font-medium shrink-0">
-                      Active
+                      {t.status.active}
                     </span>
                   )}
                 </div>
@@ -249,26 +250,26 @@ export default function ResolveMarketPanel() {
                       className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-accent-green/10 border border-accent-green/20 text-accent-green text-sm font-medium hover:bg-accent-green/20 transition-colors"
                     >
                       <FiCheck className="w-4 h-4" />
-                      YES
+                      {t.common.yes}
                     </button>
                     <button
                       onClick={() => handleResolve(market.id, false)}
                       className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-accent-red/10 border border-accent-red/20 text-accent-red text-sm font-medium hover:bg-accent-red/20 transition-colors"
                     >
                       <FiX className="w-4 h-4" />
-                      NO
+                      {t.common.no}
                     </button>
                     <button
                       onClick={() => handleCancel(market.id)}
                       className="px-3 py-2 rounded-lg bg-surface-hover border border-surface-border text-slate-400 text-sm font-medium hover:text-white transition-colors"
                     >
-                      Cancel
+                      {t.common.cancel}
                     </button>
                   </div>
                 )}
 
                 {mTx?.stage === "confirmed" && (
-                  <p className="text-sm text-accent-green font-medium">Done!</p>
+                  <p className="text-sm text-accent-green font-medium">{t.common.done}</p>
                 )}
               </div>
             );

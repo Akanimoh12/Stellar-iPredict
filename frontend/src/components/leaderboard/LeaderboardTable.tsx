@@ -2,6 +2,8 @@ import React from "react";
 import type { PlayerStats } from "@/types";
 import PlayerRow from "./PlayerRow";
 import { FiUser } from "react-icons/fi";
+import { formatNumber } from "@/utils/helpers";
+import { t } from "@/i18n";
 
 interface LeaderboardTableProps {
   players: PlayerStats[];
@@ -30,14 +32,14 @@ export default function LeaderboardTable({
                 <FiUser className="w-4 h-4 text-primary-400" />
               </div>
               <div>
-                <span className="text-sm text-slate-400">Your Rank</span>
+                <span className="text-sm text-slate-400">{t.leaderboard.yourRank}</span>
                 <p className="font-heading font-bold text-lg text-white">#{currentUserRank}</p>
               </div>
             </div>
             <div className="text-right">
-              <span className="text-sm text-slate-400">Points</span>
+              <span className="text-sm text-slate-400">{t.common.points}</span>
               <p className="font-heading font-bold text-lg text-primary-400">
-                {currentUserPlayer.points.toLocaleString()}
+                {formatNumber(currentUserPlayer.points)}
               </p>
             </div>
           </div>
@@ -50,11 +52,11 @@ export default function LeaderboardTable({
           <thead>
             <tr className="text-left text-slate-500 border-b border-surface-border">
               <th className="pb-3 pr-4 w-14">#</th>
-              <th className="pb-3 pr-4">Player</th>
-              <th className="pb-3 pr-4 text-right">Points</th>
-              <th className="pb-3 pr-4 text-right hidden sm:table-cell">Bets</th>
-              <th className="pb-3 pr-4 text-right hidden sm:table-cell">Won</th>
-              <th className="pb-3 text-right">Win Rate</th>
+              <th className="pb-3 pr-4">{t.leaderboard.player}</th>
+              <th className="pb-3 pr-4 text-right">{t.common.points}</th>
+              <th className="pb-3 pr-4 text-right hidden sm:table-cell">{t.leaderboard.bets}</th>
+              <th className="pb-3 pr-4 text-right hidden sm:table-cell">{t.status.won}</th>
+              <th className="pb-3 text-right">{t.leaderboard.winRate}</th>
             </tr>
           </thead>
           <tbody>

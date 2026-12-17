@@ -1,12 +1,13 @@
 import React from "react";
 import Link from "next/link";
 import type { Market } from "@/types";
-import { calculateOdds } from "@/utils/helpers";
+import { calculateOdds, formatNumber } from "@/utils/helpers";
 import { FiUsers, FiTrendingUp, FiAlertTriangle } from "react-icons/fi";
 import MarketImage from "./MarketImage";
 import OddsBar from "./OddsBar";
 import CountdownTimer from "./CountdownTimer";
 import Badge from "@/components/ui/Badge";
+import { t } from "@/i18n";
 
 interface MarketCardProps {
   market: Market;
@@ -22,11 +23,11 @@ const CATEGORY_COLORS: Record<string, string> = {
 };
 
 function getStatusBadge(market: Market) {
-  if (market.cancelled) return { variant: "cancelled" as const, label: "Cancelled" };
-  if (market.resolved) return { variant: "resolved" as const, label: market.outcome ? "Resolved YES" : "Resolved NO" };
+  if (market.cancelled) return { variant: "cancelled" as const, label: t.status.cancelled };
+  if (market.resolved) return { variant: "resolved" as const, label: t.status.resolvedAs(market.outcome ? t.common.yes : t.common.no) };
   const now = Math.floor(Date.now() / 1000);
-  if (market.endTime > now) return { variant: "active" as const, label: "Active" };
-  return { variant: "cancelled" as const, label: "Ended" };
+  if (market.endTime > now) return { variant: "active" as const, label: t.status.active };
+  return { variant: "cancelled" as const, label: t.status.ended };
 }
 
 function isEndingSoon(endTime: number): boolean {
@@ -58,14 +59,14 @@ export default function MarketCard({ market }: MarketCardProps) {
           {endingSoon && (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-orange-500/20 text-orange-400 text-[10px] font-semibold">
               <FiAlertTriangle className="w-2.5 h-2.5" />
-              Closing Soon
+              {t.markets.closingSoon}
             </span>
           )}
         </div>
         {/* Category badge */}
         <div className="absolute top-3 right-3">
           <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${catColor}`}>
-            {market.category}
+            {t.categories[market.category]}
           </span>
         </div>
       </div>
@@ -82,7 +83,7 @@ export default function MarketCard({ market }: MarketCardProps) {
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-1">
               <FiTrendingUp className="w-3.5 h-3.5" />
-              {totalPool.toFixed(1)} XLM
+              {formatNumber(totalPool, 1)} XLM
             </span>
             <span className="inline-flex items-center gap-1">
               <FiUsers className="w-3.5 h-3.5" />

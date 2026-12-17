@@ -2,6 +2,7 @@
 
 import React, { Component, type ErrorInfo, type ReactNode } from "react";
 import { FiAlertTriangle, FiRefreshCw } from "react-icons/fi";
+import { t } from "@/i18n";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -42,17 +43,17 @@ export default class ErrorBoundary extends Component<
             <FiAlertTriangle className="w-6 h-6 text-accent-red" />
           </div>
           <h3 className="font-heading font-semibold text-lg text-white mb-1">
-            {this.props.fallbackTitle || "Something went wrong"}
+            {this.props.fallbackTitle || t.ui.errorTitle}
           </h3>
           <p className="text-sm text-slate-500 mb-4 max-w-sm">
-            {this.state.error?.message || "An unexpected error occurred."}
+            {this.state.error?.message || t.ui.errorDescription}
           </p>
           <button
             onClick={this.handleRetry}
             className="btn-secondary text-sm inline-flex items-center gap-2"
           >
             <FiRefreshCw className="w-4 h-4" />
-            Retry
+            {t.common.retry}
           </button>
         </div>
       );

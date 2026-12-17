@@ -2,6 +2,7 @@
 
 import React from "react";
 import { FiAward, FiTrendingUp, FiUsers } from "react-icons/fi";
+import { t } from "@/i18n";
 
 type Tab = "top_predictors" | "most_active" | "top_referrers";
 
@@ -11,9 +12,9 @@ interface LeaderboardTabsProps {
 }
 
 const tabs: { key: Tab; label: string; icon: React.ElementType }[] = [
-  { key: "top_predictors", label: "Top Predictors", icon: FiAward },
-  { key: "most_active", label: "Most Active", icon: FiTrendingUp },
-  { key: "top_referrers", label: "Top Referrers", icon: FiUsers },
+  { key: "top_predictors", label: t.leaderboard.topPredictors, icon: FiAward },
+  { key: "most_active", label: t.leaderboard.mostActive, icon: FiTrendingUp },
+  { key: "top_referrers", label: t.leaderboard.topReferrers, icon: FiUsers },
 ];
 
 export default function LeaderboardTabs({

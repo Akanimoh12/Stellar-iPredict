@@ -3,29 +3,30 @@
 import React, { useState, useEffect, useRef } from "react";
 import { FiSearch, FiChevronDown } from "react-icons/fi";
 import type { MarketFilter, MarketSort } from "@/types";
+import { t } from "@/i18n";
 
 const STATUS_FILTERS: { value: MarketFilter; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "active", label: "Active" },
-  { value: "ending_soon", label: "Ending Soon" },
-  { value: "ended", label: "Ended" },
-  { value: "resolved", label: "Resolved" },
-  { value: "cancelled", label: "Cancelled" },
+  { value: "all", label: t.markets.all },
+  { value: "active", label: t.status.active },
+  { value: "ending_soon", label: t.markets.endingSoon },
+  { value: "ended", label: t.status.ended },
+  { value: "resolved", label: t.status.resolved },
+  { value: "cancelled", label: t.status.cancelled },
 ];
 
 const CATEGORY_FILTERS: { value: MarketFilter; label: string }[] = [
-  { value: "crypto", label: "Crypto" },
-  { value: "sports", label: "Sports" },
-  { value: "politics", label: "Politics" },
-  { value: "entertainment", label: "Entertainment" },
-  { value: "science", label: "Science" },
+  { value: "crypto", label: t.categories.Crypto },
+  { value: "sports", label: t.categories.Sports },
+  { value: "politics", label: t.categories.Politics },
+  { value: "entertainment", label: t.categories.Entertainment },
+  { value: "science", label: t.categories.Science },
 ];
 
 const SORTS: { value: MarketSort; label: string }[] = [
-  { value: "newest", label: "Newest" },
-  { value: "volume", label: "Most Volume" },
-  { value: "ending_soon", label: "Ending Soon" },
-  { value: "bettors", label: "Most Bettors" },
+  { value: "newest", label: t.markets.newest },
+  { value: "volume", label: t.markets.mostVolume },
+  { value: "ending_soon", label: t.markets.endingSoon },
+  { value: "bettors", label: t.markets.mostBettors },
 ];
 
 interface MarketFiltersProps {
@@ -138,7 +139,7 @@ export default function MarketFilters({
 
       {/* Category filter pills */}
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs text-slate-600 font-medium mr-1">Category:</span>
+        <span className="text-xs text-slate-600 font-medium mr-1">{t.markets.categoryLabel}</span>
         {CATEGORY_FILTERS.map((f) => (
           <button
             key={f.value}
@@ -162,7 +163,7 @@ export default function MarketFilters({
             type="text"
             value={localSearch}
             onChange={(e) => setLocalSearch(e.target.value)}
-            placeholder="Search markets..."
+            placeholder={t.markets.searchPlaceholder}
             className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-surface-card border border-surface-border text-sm text-slate-200 placeholder-slate-600 focus:outline-none focus:border-primary-600/50 focus:ring-1 focus:ring-primary-600/25 transition-all"
           />
         </div>

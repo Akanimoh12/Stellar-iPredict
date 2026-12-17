@@ -6,6 +6,7 @@ import { useLeaderboard } from "@/hooks/useLeaderboard";
 import { useToken } from "@/hooks/useToken";
 import Skeleton from "@/components/ui/Skeleton";
 import { stroopsToXlm } from "@/utils/stroops";
+import { formatNumber } from "@/utils/helpers";
 
 export default function LiveStats() {
   const { data: markets, loading: ml } = useMarkets();
@@ -43,9 +44,9 @@ export default function LiveStats() {
 
   const stats = [
     { label: "Total Markets", value: totalMarkets.toString() },
-    { label: "Total Volume", value: `${totalVolume.toFixed(2)} XLM` },
+    { label: "Total Volume", value: `${formatNumber(totalVolume, 2)} XLM` },
     { label: "Total Predictors", value: totalPredictors.toString() },
-    { label: "IPREDICT Minted", value: `${totalMinted.toLocaleString(undefined, { maximumFractionDigits: 0 })} IPRED` },
+    { label: "IPREDICT Minted", value: `${formatNumber(totalMinted, 0, 0)} IPRED` },
   ];
 
   return (

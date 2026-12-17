@@ -46,7 +46,7 @@ export async function placeBet(
   publicKey: string,
   marketId: number,
   isYes: boolean,
-  amount: number,
+  amount: number | string,
   signTransaction: (txXdr: string) => Promise<string>
 ): Promise<TransactionResult> {
   const result = await buildAndSendTx(

@@ -3,7 +3,6 @@ import { AppErrorType } from "@/types";
 
 const h = vi.hoisted(() => {
   const state = {
-    sponsorSecretKey: "",
     server: {
       getAccount: vi.fn(),
       prepareTransaction: vi.fn(),
@@ -16,13 +15,17 @@ const h = vi.hoisted(() => {
       fee: "1000",
       toXDR: vi.fn(() => "prepared-xdr"),
     },
-    feeBumpTransaction: { sign: vi.fn() },
+    parsedFeeBumpTx: { kind: "feebump" },
     contractCall: vi.fn(() => "operation"),
     fromXDR: vi.fn(),
-    buildFeeBumpTransaction: vi.fn(),
     Transaction: class {},
     transactionBuilder: undefined as unknown,
   };
+
+  state.fromXDR = vi.fn((xdrStr: string) => {
+    if (xdrStr === "feebump-xdr") return state.parsedFeeBumpTx;
+    return new state.Transaction();
+  });
 
   state.transactionBuilder = vi.fn(function () {
     return {
@@ -53,7 +56,6 @@ vi.mock("@stellar/stellar-sdk", () => ({
   Horizon: { Server: vi.fn() },
   TransactionBuilder: Object.assign(h.transactionBuilder, {
     fromXDR: h.fromXDR,
-    buildFeeBumpTransaction: h.buildFeeBumpTransaction,
   }),
   Transaction: h.Transaction,
   Contract: class {
@@ -62,9 +64,6 @@ vi.mock("@stellar/stellar-sdk", () => ({
   Networks: {
     TESTNET: "Test Network",
     PUBLIC: "Public Network",
-  },
-  Keypair: {
-    fromSecret: vi.fn(() => ({ publicKey: () => "GSPONSOR" })),
   },
   xdr: {},
   scValToNative: vi.fn(),
@@ -76,9 +75,6 @@ vi.mock("@/config/network", () => ({
     url: "https://horizon.test",
   },
   ADMIN_PUBLIC_KEY: "GADMIN",
-  get SPONSOR_SECRET_KEY() {
-    return h.sponsorSecretKey;
-  },
   resolveSorobanUrl: () => "https://rpc.test",
 }));
 
@@ -101,7 +97,6 @@ function callTx() {
 describe("buildAndSendTx", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    h.sponsorSecretKey = "";
     signTransaction.mockResolvedValue("signed-xdr");
     h.server.getAccount.mockResolvedValue({
       accountId: () => PUBLIC_KEY,
@@ -111,8 +106,17 @@ describe("buildAndSendTx", () => {
     h.server.prepareTransaction.mockResolvedValue(h.preparedTransaction);
     h.server.sendTransaction.mockResolvedValue({ status: "PENDING", hash: TX_HASH });
     h.server.getTransaction.mockResolvedValue({ status: "SUCCESS", hash: TX_HASH });
-    h.fromXDR.mockImplementation(() => new h.Transaction());
-    h.buildFeeBumpTransaction.mockReturnValue(h.feeBumpTransaction);
+    h.fromXDR.mockImplementation((xdrStr: string) =>
+      xdrStr === "feebump-xdr" ? h.parsedFeeBumpTx : new h.Transaction()
+    );
+    // Default: no sponsor configured server-side — the route reports unsponsored.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ sponsored: false }),
+      })
+    );
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.spyOn(console, "log").mockImplementation(() => undefined);
@@ -120,6 +124,7 @@ describe("buildAndSendTx", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -168,20 +173,40 @@ describe("buildAndSendTx", () => {
     expect(h.server.getTransaction).not.toHaveBeenCalled();
   });
 
-  it("wraps the transaction in a capped fee bump when a sponsor is configured", async () => {
-    h.sponsorSecretKey = "S_SPONSOR";
+  it("submits the sponsor's fee-bump XDR when the server reports one", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ sponsored: true, feeBumpXdr: "feebump-xdr" }),
+      })
+    );
 
     await expect(callTx()).resolves.toEqual({ success: true, hash: TX_HASH });
 
-    expect(h.buildFeeBumpTransaction).toHaveBeenCalledWith(
-      expect.objectContaining({ publicKey: expect.any(Function) }),
-      "2000",
-      expect.any(h.Transaction),
-      "Test Network"
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/fee-bump",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ signedTxXdr: "signed-xdr", preparedFee: "1000" }),
+      })
     );
-    expect(h.feeBumpTransaction.sign).toHaveBeenCalledTimes(1);
-    expect(h.server.sendTransaction).toHaveBeenCalledWith(h.feeBumpTransaction);
+    expect(h.server.sendTransaction).toHaveBeenCalledWith(h.parsedFeeBumpTx);
     expect(h.server.getTransaction).toHaveBeenCalledWith(TX_HASH);
+  });
+
+  it("submits the plain signed transaction when no sponsor is configured", async () => {
+    await expect(callTx()).resolves.toEqual({ success: true, hash: TX_HASH });
+
+    expect(h.server.sendTransaction).not.toHaveBeenCalledWith(h.parsedFeeBumpTx);
+  });
+
+  it("falls back to the plain signed transaction when the fee-bump request fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("network down")));
+
+    await expect(callTx()).resolves.toEqual({ success: true, hash: TX_HASH });
+
+    expect(h.server.sendTransaction).not.toHaveBeenCalledWith(h.parsedFeeBumpTx);
   });
 
   it("polls through NOT_FOUND responses until the transaction succeeds", async () => {

@@ -6,7 +6,7 @@ import type { Market, Bet } from "@/types";
 import { useWallet } from "@/hooks/useWallet";
 import { useBet, type TxStage } from "@/hooks/useBet";
 import { useToast } from "@/hooks/useToast";
-import { calculatePayout, calculateOdds } from "@/utils/helpers";
+import { calculatePayout, calculateOdds, parseStrictAmount } from "@/utils/helpers";
 import {
   WIN_POINTS,
   LOSE_POINTS,
@@ -83,7 +83,8 @@ export default function BettingPanel({
     if (userBet) setSide(userBet.isYes);
   }, [userBet]);
 
-  const amount = parseFloat(amountStr) || 0;
+  const parsedAmount = parseStrictAmount(amountStr);
+  const amount = isNaN(parsedAmount) ? 0 : parsedAmount;
   const feeAmount = (amount * TOTAL_FEE_BPS) / 10000;
   const netAmount = amount - feeAmount;
 
@@ -166,7 +167,10 @@ export default function BettingPanel({
     setIsSubmitting(true);
     try {
       reset();
-      await submit(market.id, side, amount);
+      // Pass the raw decimal text through, not the parsed `amount` float — it
+      // keeps the on-chain stroop conversion exact (#808) instead of round-
+      // tripping through a float that may have already lost precision.
+      await submit(market.id, side, amountStr.trim());
     } finally {
       isSubmittingRef.current = false;
       confirmingRef.current = false;

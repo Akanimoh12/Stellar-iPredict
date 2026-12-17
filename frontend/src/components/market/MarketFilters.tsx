@@ -60,7 +60,7 @@ export default function MarketFilters({
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [localSearch]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [localSearch, onSearchChange]);
 
   useEffect(() => {
     const handle = (e: MouseEvent) => {

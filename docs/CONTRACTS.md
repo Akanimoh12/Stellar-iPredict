@@ -62,7 +62,7 @@ and [Releasing](RELEASING.md#contracts).
 |---------|-----------|--------|-----------------|
 | **Win** | Pro-rata share of losing pool | +30 pts | +10 IPRED |
 | **Lose** | 0 XLM | +10 pts | +2 IPRED |
-| **Cancelled** | Full refund | +10 pts | +2 IPRED |
+| **Cancelled** | Stake refunded, less any 0.5% referral fee already paid (see [Fee model](#fee-model)) | +10 pts | +2 IPRED |
 | **Referral Registration** | — | +5 pts | +1 IPRED |
 | **Referred Bet** (referrer earns) | 0.5% of bet | +3 pts | — |
 
@@ -80,6 +80,14 @@ $$\text{Payout} = \frac{\text{UserBet}}{\text{WinningSidePool}} \times \text{Tot
 
 *If bettor has no referrer, full 2% goes to platform.*
 
+Platform fees are held per market and become withdrawable only when that market resolves. If it is cancelled, `cancel_refund` returns them with the stake:
+
+| Stake | Refund |
+|-------|--------|
+| No referral fee paid | 100% |
+| Referral fee paid to a referrer at bet time | 99.5% |
+| Placed before per-market fee holding was deployed | 98%, because its fee may already have been withdrawn |
+
 ## Smart contract functions
 
 ### Prediction Market
@@ -92,13 +100,14 @@ $$\text{Payout} = \frac{\text{UserBet}}{\text{WinningSidePool}} \times \text{Tot
 | `resolve_market(admin, market_id, outcome)` | Admin resolves with YES/NO outcome |
 | `cancel_market(admin, market_id)` | Cancel market, enable refunds |
 | `claim(user, market_id)` | Claim payout + points + tokens |
-| `withdraw_fees(admin)` | Admin withdraws accumulated platform fees |
+| `withdraw_fees(admin)` | Admin withdraws platform fees of resolved markets |
 | `get_market(market_id)` | Read market data |
 | `get_bet(market_id, user)` | Read user's bet on market |
 | `get_market_count()` | Total markets created |
 | `get_odds(market_id)` | Current YES/NO percentages |
 | `get_market_bettors(market_id)` | List all bettors on a market |
-| `get_accumulated_fees()` | Total unclaimed platform fees |
+| `get_accumulated_fees()` | Platform fees withdrawable now |
+| `get_market_fees(market_id)` | Fees held for an unsettled market |
 
 ### IPREDICT Token
 

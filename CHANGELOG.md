@@ -58,6 +58,14 @@ No release has been tagged yet. Every package and contract crate declares
 
 ### Changed
 
+- **BREAKING** Contracts: the prediction market holds each market's fees until it
+  resolves, so refunds on cancelled markets can no longer spend other markets'
+  stakes. `get_accumulated_fees` now reports only withdrawable fees; the new
+  `get_market_fees(market_id)` reports held ones. `cancel_refund` returns 99.5%
+  for referred bets and 98% for bets placed before the upgrade. `SCHEMA_VERSION`
+  is 2. Do not roll back to the previous WASM once bets have been placed: it does
+  not know about held fees.
+
 - Frontend: the Soroban RPC proxy rejects request bodies larger than 16 KiB,
   including chunked requests that do not provide a Content-Length header. (#818)
 

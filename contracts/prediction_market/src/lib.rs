@@ -15,7 +15,8 @@ const MAX_BETTOR_PAGE: u32 = 50; // upper bound on bettors returned per paged re
 
 /// Storage layout version. Bump with a matching `migrate` step (#791).
 /// Contracts deployed before versioning have no stored value and read as 1.
-const SCHEMA_VERSION: u32 = 1;
+/// 2: MarketFees / BetFee added.
+const SCHEMA_VERSION: u32 = 2;
 
 // Market creation bounds (#792, #793)
 const MAX_QUESTION_LEN: u32 = 200;
@@ -159,6 +160,10 @@ pub enum DataKey {
     Categories,                 // allowed market categories registry (Issue #1016)
     Paused,                     // bool: global pause for place_bet / create_market (#788)
     SchemaVersion,              // u32: storage layout version (#790, #791)
+    // Fees held until the market settles. Separate keys, so entries written before
+    // they existed still decode; a missing key means nothing is held.
+    MarketFees(u64),            // i128: market_id → fees released to AccumulatedFees on resolve
+    BetFee(u64, Address),       // i128: market_id, user → fee returned on top of net by cancel_refund
 }
 
 // ── Config packed into one instance storage slot ───────────────────────────
@@ -439,7 +444,8 @@ impl PredictionMarketContract {
         admin.require_auth();
         let from = Self::stored_schema_version(&env);
         if from < SCHEMA_VERSION {
-            // Layout migrations go here, in order, e.g. `if from < 2 { ... }`.
+            // Layout migrations go here, in order, e.g. `if from < 3 { ... }`.
+            // 1 → 2 rewrites nothing: the new fee keys read as "nothing held" when absent.
         }
         env.storage().instance().set(&DataKey::SchemaVersion, &SCHEMA_VERSION);
         Ok(SCHEMA_VERSION)
@@ -838,10 +844,6 @@ impl PredictionMarketContract {
         let this = env.current_contract_address();
         xlm.transfer(&user, &this, &amount);
 
-        // ── Accumulated fees ──────────────────────────────────────────────
-        let mut acc_fees: i128 = env.storage().instance().get(&DataKey::AccumulatedFees).unwrap_or(0);
-        acc_fees += platform_fee;
-
         // ── Referral ──────────────────────────────────────────────────────
         // A cached `true` is final: the registry never lets a referrer change.
         // A cached `false` goes stale if the user registers a referrer later, so
@@ -874,8 +876,17 @@ impl PredictionMarketContract {
             result
         };
 
-        if !paid_referrer { acc_fees += referral_fee; }
-        env.storage().instance().set(&DataKey::AccumulatedFees, &acc_fees);
+        // ── Hold the fee until the market settles ─────────────────────────
+        // It becomes withdrawable only on resolution, so a cancelled market can
+        // always refund from its own funds. A referral fee already paid out is gone
+        // for good, so it is neither held nor refundable.
+        // `amount - net` rather than `total_fee`, so flooring dust is held too.
+        let held_fee = amount - net - if paid_referrer { referral_fee } else { 0 };
+        for key in [DataKey::MarketFees(market_id), DataKey::BetFee(market_id, user.clone())] {
+            let held: i128 = env.storage().persistent().get(&key).unwrap_or(0);
+            env.storage().persistent().set(&key, &(held + held_fee));
+            env.storage().persistent().extend_ttl(&key, TTL_BUMP, TTL_HIGH);
+        }
 
         // ── Write BetEntry (net + gross + count in one write) ─────────────
         let new_entry = match existing {
@@ -1331,16 +1342,16 @@ impl PredictionMarketContract {
         env.storage().persistent().set(&mkt_key, &market);
         env.storage().persistent().extend_ttl(&mkt_key, TTL_BUMP, TTL_HIGH);
 
-        // Reclaim fees — net * fee_rate / (1 - fee_rate)
-        let net_pool    = market.total_yes + market.total_no;
-        let fees_in_pool = net_pool * TOTAL_FEE_BPS / (BPS_DENOM - TOTAL_FEE_BPS);
-        let mut acc_fees: i128 = env.storage().instance().get(&DataKey::AccumulatedFees).unwrap_or(0);
-        acc_fees = if fees_in_pool < acc_fees { acc_fees - fees_in_pool } else { 0 };
-        env.storage().instance().set(&DataKey::AccumulatedFees, &acc_fees);
+        // Held fees now belong to the bettors; cancel_refund pays them via BetFee.
+        env.storage().persistent().remove(&DataKey::MarketFees(market_id));
 
         Ok(())
     }
 
+    /// Refund a bettor of a cancelled market: net stake plus the fee still held for
+    /// it. That is the full stake, less the 0.5% referral fee if a referrer was paid.
+    /// Stakes placed before fees were held per market refund net only, because their
+    /// fee may already have been withdrawn.
     pub fn cancel_refund(env: Env, user: Address, market_id: u64) -> Result<i128, MarketError> {
         user.require_auth();
 
@@ -1354,15 +1365,18 @@ impl PredictionMarketContract {
 
         if entry.gross == 0 { return Err(MarketError::NoBetFound); }
 
-        let gross = entry.gross;
+        let fee_key = DataKey::BetFee(market_id, user.clone());
+        let held_fee: i128 = env.storage().persistent().get(&fee_key).unwrap_or(0);
+        let refund = entry.net + held_fee;
         entry.gross = 0; // idempotency guard
         env.storage().persistent().set(&bet_key, &entry);
+        env.storage().persistent().remove(&fee_key);
 
         let cfg = Self::load_config(&env)?;
         token::Client::new(&env, &cfg.xlm_sac)
-            .transfer(&env.current_contract_address(), &user, &gross);
+            .transfer(&env.current_contract_address(), &user, &refund);
 
-        Ok(gross)
+        Ok(refund)
     }
 
     pub fn cancel_unsubmitted_market(env: Env, market_id: u64) -> Result<(), MarketError> {
@@ -1390,11 +1404,8 @@ impl PredictionMarketContract {
         env.storage().persistent().set(&mkt_key, &market);
         env.storage().persistent().extend_ttl(&mkt_key, TTL_BUMP, TTL_HIGH);
 
-        let net_pool    = market.total_yes + market.total_no;
-        let fees_in_pool = net_pool * TOTAL_FEE_BPS / (BPS_DENOM - TOTAL_FEE_BPS);
-        let mut acc_fees: i128 = env.storage().instance().get(&DataKey::AccumulatedFees).unwrap_or(0);
-        acc_fees = if fees_in_pool < acc_fees { acc_fees - fees_in_pool } else { 0 };
-        env.storage().instance().set(&DataKey::AccumulatedFees, &acc_fees);
+        // Held fees now belong to the bettors; cancel_refund pays them via BetFee.
+        env.storage().persistent().remove(&DataKey::MarketFees(market_id));
 
         MarketCancelledEvent {
             market_id,
@@ -1514,8 +1525,14 @@ impl PredictionMarketContract {
         Ok(result)
     }
 
+    /// Fees withdrawable now. Fees of unsettled markets are in `get_market_fees`.
     pub fn get_accumulated_fees(env: Env) -> i128 {
         env.storage().instance().get(&DataKey::AccumulatedFees).unwrap_or(0)
+    }
+
+    /// Fees held for an unsettled market; 0 once it is resolved or cancelled.
+    pub fn get_market_fees(env: Env, market_id: u64) -> i128 {
+        env.storage().persistent().get(&DataKey::MarketFees(market_id)).unwrap_or(0)
     }
 
     /// Read the optimistic-oracle submission for a market, if one exists.
@@ -1666,7 +1683,7 @@ impl PredictionMarketContract {
         env.storage().persistent().get(&DataKey::Market(market_id)).ok_or(MarketError::MarketNotFound)
     }
 
-    /// Mark a market resolved and sweep the pool when the winning side is empty.
+    /// Mark a market resolved and release its held fees for withdrawal.
     /// Shared by `resolve_market` and the optimistic oracle finalizers.
     fn apply_resolution(env: &Env, market: &mut Market, outcome: bool) -> Result<(), MarketError> {
         Self::ensure_liquidity(market)?;
@@ -1676,6 +1693,14 @@ impl PredictionMarketContract {
         let mkt_key = DataKey::Market(market.id);
         env.storage().persistent().set(&mkt_key, &*market);
         env.storage().persistent().extend_ttl(&mkt_key, TTL_BUMP, TTL_HIGH);
+
+        let fees_key = DataKey::MarketFees(market.id);
+        let held: i128 = env.storage().persistent().get(&fees_key).unwrap_or(0);
+        if held > 0 {
+            let acc: i128 = env.storage().instance().get(&DataKey::AccumulatedFees).unwrap_or(0);
+            env.storage().instance().set(&DataKey::AccumulatedFees, &(acc + held));
+            env.storage().persistent().remove(&fees_key);
+        }
         Ok(())
     }
 

@@ -7,9 +7,17 @@ use soroban_sdk::{
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-const MIN_BET: i128 = 10_000_000; // 1 XLM in stroops
+// Units (#799): durations are ledger seconds; amounts are 7-decimal stroops.
+const SECONDS_PER_HOUR: u64 = 3_600;
+const SECONDS_PER_DAY: u64 = 24 * SECONDS_PER_HOUR;
+const STROOPS_PER_XLM: i128 = 10_000_000;
+
+const MIN_BET: i128 = STROOPS_PER_XLM; // 1 XLM
 
 const MAX_BETS_PER_USER: u32 = 20;
+/// Sliding window `create_market` is rate-limited over (#799).
+const RATE_WINDOW_SECS: u64 = SECONDS_PER_HOUR;
+/// Markets that may be created per `RATE_WINDOW_SECS`.
 const MAX_MARKETS_PER_HOUR: u32 = 10;
 const MAX_BETTOR_PAGE: u32 = 50; // upper bound on bettors returned per paged read (#786)
 
@@ -19,8 +27,8 @@ const SCHEMA_VERSION: u32 = 1;
 
 // Market creation bounds (#792, #793)
 const MAX_QUESTION_LEN: u32 = 200;
-const MIN_MARKET_DURATION: u64 = 3_600;        // 1h: no markets already expired or about to close
-const MAX_MARKET_DURATION: u64 = 31_536_000;   // 365d: bounded horizon
+const MIN_MARKET_DURATION: u64 = SECONDS_PER_HOUR;      // 1h: no markets already expired or about to close
+const MAX_MARKET_DURATION: u64 = 365 * SECONDS_PER_DAY; // 365d: bounded horizon
 
 // Minimum net stake each side must hold before a market can resolve (#794).
 // A one-sided pool has no winners; such markets must be cancelled instead.
@@ -78,12 +86,15 @@ const TTL_HIGH: u32 = 6_307_200;
 // returned. A challenger posting a strictly larger bond escalates the market to
 // the resolution council.
 
-const SUBMITTER_BOND: i128 = 100_0000000; // 100 XLM — minimum submitter bond
-const DISPUTER_BOND: i128  = 200_0000000; // 200 XLM — minimum disputer bond
-const CHALLENGE_WINDOW: u64 = 86_400;     // 24h to challenge a submission
-const COUNCIL_WINDOW: u64   = 259_200;    // 72h for the council to rule
+const SUBMITTER_BOND: i128 = 100 * STROOPS_PER_XLM; // 100 XLM — minimum submitter bond
+const DISPUTER_BOND: i128  = 200 * STROOPS_PER_XLM; // 200 XLM — minimum disputer bond
+const CHALLENGE_WINDOW: u64 = SECONDS_PER_DAY;      // 24h to challenge a submission
+const COUNCIL_WINDOW: u64   = 3 * SECONDS_PER_DAY;  // 72h for the council to rule
 const COUNCIL_FEE_BPS: i128 = 1_000;      // 10% of the loser's bond
-const CANCELLATION_DEADLINE: u64 = 604_800; // 7d after expiry before permissionless cancellation
+/// Share of a losing challenger's bond paid to the vindicated submitter (50%);
+/// the rest is credited to the protocol.
+const SUBMITTER_WIN_SHARE_BPS: i128 = 5_000;
+const CANCELLATION_DEADLINE: u64 = 7 * SECONDS_PER_DAY; // 7d after expiry before permissionless cancellation
 
 // ── Errors ────────────────────────────────────────────────────────────────────
 
@@ -1219,7 +1230,11 @@ impl PredictionMarketContract {
         let submitter_won = outcome == submission.outcome;
         let loser_bond = if submitter_won { submission.challenger_bond } else { submission.bond };
         let council_fee = loser_bond * COUNCIL_FEE_BPS / BPS_DENOM;
-        let winner_share = if submitter_won { loser_bond / 2 } else { loser_bond - council_fee };
+        let winner_share = if submitter_won {
+            loser_bond * SUBMITTER_WIN_SHARE_BPS / BPS_DENOM
+        } else {
+            loser_bond - council_fee
+        };
         let protocol_credit = loser_bond - winner_share;
 
         let (submitter_payout, challenger_payout) = if submitter_won {
@@ -1811,7 +1826,7 @@ impl PredictionMarketContract {
 
         // #780: a window start ahead of `now` must not trap on u64 underflow;
         // it saturates to 0 and counts against that window rather than resetting it.
-        let (new_ws, new_cnt) = if now.saturating_sub(ws) < 3600 {
+        let (new_ws, new_cnt) = if now.saturating_sub(ws) < RATE_WINDOW_SECS {
             if cnt >= MAX_MARKETS_PER_HOUR { return Err(MarketError::RateLimitExceeded); }
             (ws, cnt + 1)
         } else {

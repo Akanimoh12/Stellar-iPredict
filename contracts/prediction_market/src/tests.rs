@@ -2942,3 +2942,22 @@ fn test_public_entrypoint_cpu_and_memory_budgets_under_realistic_state() {
         t.client.claim(&alice, &id);
     });
 }
+
+// ── #799: named constants keep their original values ─────────────────────────
+
+#[test]
+fn named_constants_match_previous_literals() {
+    assert_eq!(RATE_WINDOW_SECS, 3_600);
+    assert_eq!(MIN_MARKET_DURATION, 3_600);
+    assert_eq!(MAX_MARKET_DURATION, 31_536_000);
+    assert_eq!(CHALLENGE_WINDOW, 86_400);
+    assert_eq!(COUNCIL_WINDOW, 259_200);
+    assert_eq!(CANCELLATION_DEADLINE, 604_800);
+    assert_eq!(MIN_BET, 10_000_000);
+    assert_eq!(SUBMITTER_BOND, 100_0000000);
+    assert_eq!(DISPUTER_BOND, 200_0000000);
+    // The submitter's share of a forfeited bond is still exactly half.
+    for bond in [0_i128, 1, 3, DISPUTER_BOND, DISPUTER_BOND + 1] {
+        assert_eq!(bond * SUBMITTER_WIN_SHARE_BPS / BPS_DENOM, bond / 2);
+    }
+}

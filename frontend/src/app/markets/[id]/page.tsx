@@ -324,7 +324,7 @@ export default function MarketDetailPage() {
                 <FiShield className="w-5 h-5 text-primary-400" />
                 <h3 className="font-heading font-semibold text-lg">Dispute & Challenge Status</h3>
               </div>
-              <Badge variant={market.resolved ? "neutral" : "active"}>
+              <Badge variant={market.resolved ? "resolved" : "active"}>
                 {market.resolved ? "Challenge Window Closed" : "Challenge Window Active"}
               </Badge>
             </div>

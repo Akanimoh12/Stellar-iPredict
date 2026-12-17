@@ -5,10 +5,7 @@ import type { TransactionResult } from "@/types";
 
 // Mock dependencies
 vi.mock("@/hooks/useWallet", () => ({
-  useWallet: vi.fn(() => ({
-    publicKey: "GTEST123...",
-    signTransaction: vi.fn().mockResolvedValue("signed_xdr"),
-  })),
+  useWallet: vi.fn(),
 }));
 
 vi.mock("@/services/market", () => ({
@@ -21,6 +18,18 @@ import { useWallet } from "@/hooks/useWallet";
 describe("useClaim", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // clearAllMocks keeps implementations, so restore the connected wallet that
+    // the "not connected" test overrides.
+    vi.mocked(useWallet).mockReturnValue({
+      publicKey: "GTEST123...",
+      signTransaction: vi.fn().mockResolvedValue("signed_xdr"),
+      walletType: "freighter",
+      connected: true,
+      connecting: false,
+      error: null,
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    });
   });
 
   it("should initialize with idle state", () => {
@@ -35,8 +44,7 @@ describe("useClaim", () => {
   it("should handle successful claim", async () => {
     const mockResult: TransactionResult = {
       success: true,
-      txHash: "tx_claim_123",
-      timestamp: Date.now(),
+      hash: "tx_claim_123",
     };
 
     vi.mocked(claim).mockResolvedValue(mockResult);
@@ -116,7 +124,7 @@ describe("useClaim", () => {
   });
 
   it("should reset state on reset()", async () => {
-    const mockResult: TransactionResult = { success: true, txHash: "tx123" };
+    const mockResult: TransactionResult = { success: true, hash: "tx123" };
     vi.mocked(claim).mockResolvedValue(mockResult);
 
     const { result } = renderHook(() => useClaim());
@@ -137,7 +145,7 @@ describe("useClaim", () => {
   });
 
   it("should pass correct market ID to claim service", async () => {
-    const mockResult: TransactionResult = { success: true, txHash: "tx123" };
+    const mockResult: TransactionResult = { success: true, hash: "tx123" };
     vi.mocked(claim).mockResolvedValue(mockResult);
 
     const { result } = renderHook(() => useClaim());
@@ -195,7 +203,7 @@ describe("useClaim", () => {
     });
 
     act(() => {
-      resolveSubmit({ success: true, txHash: "tx123" });
+      resolveSubmit({ success: true, hash: "tx123" });
     });
 
     await waitFor(() => {

@@ -18,6 +18,8 @@ vi.mock("@/services/cache", () => ({
   set: vi.fn(),
   invalidate: vi.fn(),
   invalidateAll: vi.fn(),
+  invalidateAfterBet: vi.fn(),
+  invalidateAfterClaim: vi.fn(),
   // Always a miss (consistent with `get`), so the loader runs and the test
   // exercises the real RPC path. getOrSet's own behaviour is covered in
   // cache.test.ts.

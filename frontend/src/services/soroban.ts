@@ -381,7 +381,6 @@ export async function simulateTransaction<T = unknown>(
       "Simulation returned no result"
     );
   } catch (err) {
-    if (isAppError(err)) throw err;
     throw classifyError(err);
   }
 }
@@ -495,6 +494,9 @@ export function friendlyContractError(message: string): string | null {
 }
 
 function classifyError(err: unknown): AppError {
+  // Already classified (e.g. TIMEOUT from pollTransaction): re-matching its text would lose the type.
+  if (isAppError(err)) return err;
+
   const message = extractErrorMessage(err);
   const lower = message.toLowerCase();
 

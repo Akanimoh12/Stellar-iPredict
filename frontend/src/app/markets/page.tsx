@@ -22,8 +22,7 @@ export default function MarketsPage() {
     return markets.filter(
       (m) =>
         m.question.toLowerCase().includes(q) ||
-        (m.category && m.category.toLowerCase().includes(q)) ||
-        (m.description && m.description.toLowerCase().includes(q))
+        (m.category && m.category.toLowerCase().includes(q))
     );
   }, [markets, search]);
 

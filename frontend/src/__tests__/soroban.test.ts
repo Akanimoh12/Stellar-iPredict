@@ -19,7 +19,7 @@ const h = vi.hoisted(() => {
     contractCall: vi.fn(() => "operation"),
     fromXDR: vi.fn(),
     Transaction: class {},
-    transactionBuilder: undefined as unknown,
+    transactionBuilder: vi.fn(),
   };
 
   state.fromXDR = vi.fn((xdrStr: string) => {
@@ -226,13 +226,13 @@ describe("buildAndSendTx", () => {
     vi.useFakeTimers();
     h.server.getTransaction.mockResolvedValue({ status: "NOT_FOUND" });
 
-    const result = callTx();
-    await vi.advanceTimersByTimeAsync(90_000);
-
-    await expect(result).rejects.toMatchObject({
+    // Attach the handler before advancing: the rejection fires while timers run.
+    const assertion = expect(callTx()).rejects.toMatchObject({
       type: AppErrorType.TIMEOUT,
       message: "Transaction confirmation timed out",
     });
+    await vi.advanceTimersByTimeAsync(90_000);
+    await assertion;
     expect(h.server.getTransaction).toHaveBeenCalledTimes(45);
   });
 });

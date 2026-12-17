@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useMarkets } from "@/hooks/useMarkets";
-import type { Market } from "@/types";
+import type { Market, MarketFilter } from "@/types";
 
 // Mock dependencies
 vi.mock("@/services/market", () => ({
@@ -21,8 +21,8 @@ import { getMarkets } from "@/services/market";
 const mockMarkets: Market[] = [
   {
     id: 1,
-    title: "BTC above $50k?",
-    description: "Bitcoin price",
+    question: "BTC above $50k?",
+    imageUrl: "",
     category: "Crypto",
     totalYes: 100,
     totalNo: 50,
@@ -30,12 +30,13 @@ const mockMarkets: Market[] = [
     resolved: false,
     cancelled: false,
     betCount: 10,
-    createdAt: Date.now(),
+    outcome: false,
+    creator: "GCREATOR",
   },
   {
     id: 2,
-    title: "Will it rain tomorrow?",
-    description: "Weather forecast",
+    question: "Will it rain tomorrow?",
+    imageUrl: "",
     category: "Science",
     totalYes: 20,
     totalNo: 30,
@@ -43,7 +44,8 @@ const mockMarkets: Market[] = [
     resolved: false,
     cancelled: false,
     betCount: 5,
-    createdAt: Date.now(),
+    outcome: false,
+    creator: "GCREATOR",
   },
 ];
 
@@ -159,14 +161,14 @@ describe("useMarkets", () => {
   it("should handle filter changes", async () => {
     const { result, rerender } = renderHook(
       ({ filter }) => useMarkets(filter),
-      { initialProps: { filter: "all" as const } }
+      { initialProps: { filter: "all" as MarketFilter } }
     );
 
     await waitFor(() => {
       expect(result.current.data.length).toBeGreaterThan(0);
     });
 
-    rerender({ filter: "crypto" as const });
+    rerender({ filter: "crypto" });
 
     await waitFor(() => {
       expect(result.current.data.every((m) => m.category === "Crypto")).toBe(true);

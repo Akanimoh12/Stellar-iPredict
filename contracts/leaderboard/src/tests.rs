@@ -411,3 +411,125 @@ fn test_reward_bonus_emits_reward_bonus_event() {
         ],
     );
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  #801 — Season rollover
+// ═══════════════════════════════════════════════════════════════════════════════
+
+#[test]
+#[should_panic(expected = "Error(Contract, #5)")]
+fn test_start_new_season_rejects_non_admin() {
+    let (env, client, _admin, _market, _referral) = setup();
+    let outsider = Address::generate(&env);
+    client.start_new_season(&outsider);
+}
+
+#[test]
+fn test_start_new_season_resets_current_leaderboard() {
+    let (env, client, admin, market, _referral) = setup();
+    let alice = Address::generate(&env);
+    let bob = Address::generate(&env);
+    client.add_pts(&market, &alice, &100_u64, &true);
+    client.add_pts(&market, &bob, &50_u64, &false);
+    assert_eq!(client.get_rank(&alice), 1);
+    assert_eq!(client.get_player_count(), 2);
+
+    assert_eq!(client.start_new_season(&admin), 1);
+    assert_eq!(client.get_season(), 1);
+    assert_eq!(client.get_points(&alice), 0);
+    let stats = client.get_stats(&alice);
+    assert_eq!(stats.points, 0);
+    assert_eq!(stats.total_bets, 0);
+    assert_eq!(stats.won_bets, 0);
+    assert_eq!(stats.lost_bets, 0);
+    assert_eq!(client.get_rank(&alice), 0);
+    assert_eq!(client.get_player_count(), 0);
+    assert_eq!(client.get_top_players(&0, &20).len(), 0);
+}
+
+#[test]
+fn test_former_top_player_reenters_new_season_once() {
+    let (env, client, admin, market, _referral) = setup();
+    let alice = Address::generate(&env);
+    client.add_pts(&market, &alice, &100_u64, &true);
+    client.start_new_season(&admin);
+
+    client.add_pts(&market, &alice, &10_u64, &true);
+    assert_eq!(client.get_points(&alice), 10);
+    assert_eq!(client.get_player_count(), 1);
+    assert_eq!(client.get_rank(&alice), 1);
+    let top = client.get_top_players(&0, &20);
+    assert_eq!(top.len(), 1);
+    assert_eq!(top.get(0).unwrap().address, alice);
+    assert_eq!(top.get(0).unwrap().points, 10);
+
+    client.add_pts(&market, &alice, &5_u64, &false);
+    assert_eq!(client.get_points(&alice), 15);
+    assert_eq!(client.get_player_count(), 1);
+    assert_eq!(client.get_top_players(&0, &20).len(), 1);
+    assert_eq!(client.get_rank(&alice), 1);
+}
+
+#[test]
+fn test_season_zero_remains_readable_after_two_rollovers() {
+    let (env, client, admin, market, _referral) = setup();
+    let alice = Address::generate(&env);
+    let bob = Address::generate(&env);
+    client.add_pts(&market, &alice, &80_u64, &true);
+    client.add_pts(&market, &bob, &40_u64, &false);
+
+    assert_eq!(client.start_new_season(&admin), 1);
+    client.add_pts(&market, &bob, &10_u64, &true);
+    assert_eq!(client.start_new_season(&admin), 2);
+    client.add_pts(&market, &alice, &5_u64, &true);
+
+    assert_eq!(client.get_season(), 2);
+    assert_eq!(client.get_points(&alice), 5);
+    assert_eq!(client.get_player_count(), 1);
+
+    let alice_s0 = client.get_season_stats(&0, &alice);
+    assert_eq!(alice_s0.points, 80);
+    assert_eq!(alice_s0.won_bets, 1);
+    assert_eq!(alice_s0.total_bets, 1);
+    let bob_s0 = client.get_season_stats(&0, &bob);
+    assert_eq!(bob_s0.points, 40);
+    assert_eq!(bob_s0.lost_bets, 1);
+
+    let s0_top = client.get_season_top_players(&0, &0, &20);
+    assert_eq!(s0_top.len(), 2);
+    assert_eq!(s0_top.get(0).unwrap().address, alice);
+    assert_eq!(s0_top.get(0).unwrap().points, 80);
+    assert_eq!(s0_top.get(1).unwrap().address, bob);
+    assert_eq!(s0_top.get(1).unwrap().points, 40);
+
+    let s1_top = client.get_season_top_players(&1, &0, &20);
+    assert_eq!(s1_top.len(), 1);
+    assert_eq!(s1_top.get(0).unwrap().address, bob);
+    assert_eq!(s1_top.get(0).unwrap().points, 10);
+    assert_eq!(client.get_season_stats(&1, &bob).points, 10);
+    assert_eq!(client.get_season_stats(&1, &alice).points, 0);
+}
+
+#[test]
+fn test_start_new_season_emits_event() {
+    let (env, client, admin, _market, _referral) = setup();
+    let season = client.start_new_season(&admin);
+    assert_eq!(season, 1);
+
+    let event = SeasonStartedEvent {
+        season: 1,
+        previous_season: 0,
+        previous_top_players: 0,
+    };
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        vec![
+            &env,
+            (
+                client.address.clone(),
+                event.topics(&env),
+                event.data(&env),
+            ),
+        ],
+    );
+}

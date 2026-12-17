@@ -4,7 +4,10 @@ import { useState, useCallback, useRef } from "react";
 import { claim } from "@/services/market";
 import { invalidateAfterClaim } from "@/services/cache";
 import { useWallet } from "@/hooks/useWallet";
+import { createLogger } from "@/utils/logger";
 import type { TransactionResult, AppError } from "@/types";
+
+const log = createLogger("useClaim");
 
 export type TxStage =
   | "idle"
@@ -69,7 +72,7 @@ export function useClaim(): UseClaimResult {
         }
       } catch (err) {
         setStage("failed");
-        console.error("[iPredict] useClaim error:", err);
+        log.error("claim failed", { marketId, err });
         let message: string;
         if (isAppError(err)) {
           message = err.details && err.details !== err.message

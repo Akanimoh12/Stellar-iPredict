@@ -5,7 +5,10 @@ import { placeBet } from "@/services/market";
 import { resumeTransaction } from "@/services/soroban";
 import { invalidateAfterBet } from "@/services/cache";
 import { useWallet } from "@/hooks/useWallet";
+import { createLogger } from "@/utils/logger";
 import type { TransactionResult, AppError } from "@/types";
+
+const log = createLogger("useBet");
 
 export type TxStage =
   | "idle"
@@ -156,7 +159,7 @@ export function useBet(): UseBetResult {
         }
       } catch (err) {
         setStage("failed");
-        console.error("[iPredict] useBet error:", err);
+        log.error("bet failed", { marketId, err });
         let message: string;
         if (isAppError(err)) {
           // Show details if available for more useful debugging

@@ -2471,3 +2471,126 @@ fn test_rate_limiter_window_ahead_of_now_does_not_trap() {
     });
     assert_eq!(window, (future_ws, 1));
 }
+// ── #805: bets reach the leaderboard exactly once ─────────────────────────────
+// `place_bet` deliberately does not call `record_bet` (a no-op kept for ABI
+// compatibility): a bet is counted when it settles, by the single `reward` call
+// made from `claim`. These tests pin that contract boundary.
+
+/// `[total, won, lost]` bets as the leaderboard reports them.
+fn bet_stats(t: &TestSetup, user: &Address) -> [u32; 3] {
+    let s = t.leaderboard_client.get_stats(user);
+    [s.total_bets, s.won_bets, s.lost_bets]
+}
+
+/// Events the leaderboard emitted during the most recent top-level call.
+fn leaderboard_event_count(t: &TestSetup) -> usize {
+    t.env
+        .events()
+        .all()
+        .filter_by_contract(&t.leaderboard_id)
+        .events()
+        .len()
+}
+
+/// Alice on YES and Bob on NO with equal stakes; the caller resolves the market.
+fn market_with_two_bets(t: &TestSetup, alice: &Address, bob: &Address) -> u64 {
+    let id = create_test_market(t);
+    for (user, side) in [(alice, true), (bob, false)] {
+        fund_user(t, user, 100_0000000);
+        t.client.place_bet(user, &id, &side, &100_0000000_i128);
+        assert_eq!(
+            leaderboard_event_count(t),
+            0,
+            "placing a bet must not touch the leaderboard"
+        );
+    }
+    id
+}
+
+#[test]
+fn test_leaderboard_counts_each_bet_once_on_settlement() {
+    let t = setup();
+    let (alice, bob) = (Address::generate(&t.env), Address::generate(&t.env));
+    let id = market_with_two_bets(&t, &alice, &bob);
+    assert_eq!(bet_stats(&t, &alice), [0, 0, 0]);
+    assert_eq!(bet_stats(&t, &bob), [0, 0, 0]);
+
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+
+    t.client.claim(&alice, &id);
+    assert_eq!(leaderboard_event_count(&t), 1);
+    assert_eq!(bet_stats(&t, &alice), [1, 1, 0]);
+    assert_eq!(
+        bet_stats(&t, &bob),
+        [0, 0, 0],
+        "another user's claim must not count"
+    );
+
+    t.client.claim(&bob, &id);
+    assert_eq!(leaderboard_event_count(&t), 1);
+    assert_eq!(bet_stats(&t, &bob), [1, 0, 1]);
+}
+
+#[test]
+fn test_leaderboard_ignores_rejected_repeat_claim() {
+    let t = setup();
+    let (alice, bob) = (Address::generate(&t.env), Address::generate(&t.env));
+    let id = market_with_two_bets(&t, &alice, &bob);
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+    t.client.claim(&alice, &id);
+    let before = t.leaderboard_client.get_stats(&alice);
+
+    assert_eq!(
+        t.client.try_claim(&alice, &id),
+        Err(Ok(MarketError::AlreadyClaimed))
+    );
+    assert_eq!(t.leaderboard_client.get_stats(&alice), before);
+}
+
+#[test]
+fn test_leaderboard_counts_increased_position_as_one_bet() {
+    let t = setup();
+    let (alice, bob) = (Address::generate(&t.env), Address::generate(&t.env));
+    let id = market_with_two_bets(&t, &alice, &bob);
+    fund_user(&t, &alice, 100_0000000);
+    t.client.place_bet(&alice, &id, &true, &100_0000000_i128);
+
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+    t.client.claim(&alice, &id);
+    assert_eq!(bet_stats(&t, &alice), [1, 1, 0]);
+}
+
+#[test]
+fn test_leaderboard_counts_bets_per_market() {
+    let t = setup();
+    let (alice, bob) = (Address::generate(&t.env), Address::generate(&t.env));
+    let first = market_with_two_bets(&t, &alice, &bob);
+    let second = market_with_two_bets(&t, &alice, &bob);
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &first, &true);
+    t.client.resolve_market(&t.admin, &second, &false);
+
+    t.client.claim(&alice, &first);
+    assert_eq!(bet_stats(&t, &alice), [1, 1, 0]);
+    t.client.claim(&alice, &second);
+    assert_eq!(bet_stats(&t, &alice), [2, 1, 1]);
+}
+
+#[test]
+fn test_leaderboard_record_bet_from_market_does_not_double_count() {
+    let t = setup();
+    let (alice, bob) = (Address::generate(&t.env), Address::generate(&t.env));
+    let id = market_with_two_bets(&t, &alice, &bob);
+
+    // A legacy caller still invoking record_bet must not add to the settled count.
+    t.leaderboard_client.record_bet(&t.market_id, &alice);
+    assert_eq!(bet_stats(&t, &alice), [0, 0, 0]);
+
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+    t.client.claim(&alice, &id);
+    assert_eq!(bet_stats(&t, &alice), [1, 1, 0]);
+}

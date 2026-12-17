@@ -2827,6 +2827,8 @@ fn test_set_council_quorum_rejects_non_admin_and_zero() {
         t.client.try_set_council_quorum(&t.admin, &0),
         Err(Ok(MarketError::InvalidQuorum))
     );
+}
+
 // ── #1154: reentrancy-style guard around claim payout ───────────────────────
 //
 // claim must persist entry.claimed BEFORE any external call (token transfer,
@@ -2864,7 +2866,7 @@ fn test_nested_claim_during_payout_fails_and_pays_once() {
     assert_eq!(t.xlm.balance(&alice) - alice_pre_claim, 196_0000000);
     assert_eq!(t.xlm.balance(&t.market_id), contract_pre_claim - 196_0000000);
     // The persisted flag is set, so any later client-level claim also fails.
-    let bet = t.client.get_bet(&id, &alice).unwrap();
+    let bet = t.client.get_bet(&id, &alice);
     assert!(bet.claimed);
     assert!(t.client.try_claim(&alice, &id).is_err());
 }
@@ -2891,8 +2893,8 @@ const ENTRYPOINT_MEM_CEILING: u64 = 2_000_000;
 fn entrypoint_budget(env: &Env, name: &str, call: impl FnOnce()) {
     env.budget().reset_default();
     call();
-    let cpu = env.budget().get_cpu_insns();
-    let mem = env.budget().get_mem_bytes();
+    let cpu = env.budget().cpu_instruction_cost();
+    let mem = env.budget().memory_bytes_cost();
     assert!(
         cpu > 0 && cpu <= ENTRYPOINT_CPU_CEILING,
         "entrypoint budget regression for {}: cpu instructions {} exceeds ceiling {}",

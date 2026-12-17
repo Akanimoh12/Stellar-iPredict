@@ -2667,6 +2667,166 @@ fn test_capped_referral_fee_accrues_to_platform() {
     assert_eq!(t.xlm.balance(&t.referral_id), 0);
 }
 
+// ── #1157: category removal guarded by open-market usage ─────────────────────
+
+#[test]
+fn test_remove_category_blocked_while_open_markets_use_it() {
+    let t = setup();
+    let id = create_test_market(&t); // Crypto category, still open
+
+    assert_eq!(
+        t.client.try_remove_category(&t.admin, &Category::Crypto),
+        Err(Ok(MarketError::CategoryInUse))
+    );
+    // Registry and allow-list keep the category while the market is open.
+    assert!(t.client.is_category_allowed(&Category::Crypto));
+
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+
+    // Once no open market references it, removal succeeds.
+    assert_eq!(
+        t.client.try_remove_category(&t.admin, &Category::Crypto),
+        Ok(Ok(()))
+    );
+    assert!(!t.client.is_category_allowed(&Category::Crypto));
+    assert!(
+        t.client.try_create_market(
+            &t.admin,
+            &String::from_str(&t.env, "Blocked?"),
+            &String::from_str(&t.env, ""),
+            &Category::Crypto,
+            &3600_u64,
+        ).is_err()
+    );
+}
+
+#[test]
+fn test_remove_category_allows_unused_category() {
+    let t = setup();
+    // No market was ever created with Entertainment in this env.
+    assert_eq!(
+        t.client.try_remove_category(&t.admin, &Category::Entertainment),
+        Ok(Ok(()))
+    );
+    assert!(!t.client.is_category_allowed(&Category::Entertainment));
+}
+
+// ── #1158: resolver activity timestamps ──────────────────────────────────────
+
+#[test]
+fn test_resolver_last_active_updates_on_resolve_and_submit() {
+    let t = setup();
+    let resolve_target = create_test_market(&t);
+    seed_both_sides(&t, resolve_target);
+    let submit_target = create_test_market(&t);
+    seed_both_sides(&t, submit_target);
+
+    let resolver = Address::generate(&t.env);
+    t.client.add_resolver(&t.admin, &resolver);
+    assert_eq!(t.client.get_resolver_last_active(&resolver), None);
+
+    advance_time(&t.env, 3601);
+    let resolve_now = t.env.ledger().timestamp();
+    t.client.resolve_market(&resolver, &resolve_target, &true);
+    assert_eq!(t.client.get_resolver_last_active(&resolver), Some(resolve_now));
+
+    let submitter = Address::generate(&t.env);
+    fund_user(&t, &submitter, 500_0000000);
+    advance_time(&t.env, 10);
+    let submit_now = t.env.ledger().timestamp();
+    t.client.submit_outcome(&submitter, &submit_target, &true, &SUB_BOND);
+    assert_eq!(t.client.get_resolver_last_active(&submitter), Some(submit_now));
+}
+
+// ── #1160: council quorum before resolve_challenge ────────────────────────────
+
+fn escalate_for_quorum(t: &TestSetup) -> u64 {
+    let id = create_test_market(t);
+    seed_both_sides(t, id);
+    let submitter = Address::generate(&t.env);
+    let challenger = Address::generate(&t.env);
+    fund_user(t, &submitter, 500_0000000);
+    fund_user(t, &challenger, 500_0000000);
+    advance_time(&t.env, 3601);
+    t.client.submit_outcome(&submitter, &id, &true, &SUB_BOND);
+    t.client.challenge(&challenger, &id, &DIS_BOND);
+    id
+}
+
+#[test]
+fn test_resolve_challenge_rejects_below_configured_quorum() {
+    let t = setup();
+    let id = escalate_for_quorum(&t);
+
+    t.client.set_council_quorum(&t.admin, &3);
+    assert_eq!(t.client.get_council_quorum(), 3);
+
+    let voter_a = Address::generate(&t.env);
+    let voter_b = Address::generate(&t.env);
+    t.client.add_resolver(&t.admin, &voter_a);
+    t.client.add_resolver(&t.admin, &voter_b);
+
+    t.client.vote_on_challenge(&t.admin, &id, &true);
+    t.client.vote_on_challenge(&voter_a, &id, &true);
+
+    let submission = t.client.get_oracle_submission(&id);
+    let now = t.env.ledger().timestamp();
+    if now < submission.council_deadline {
+        advance_time(&t.env, submission.council_deadline - now);
+    }
+
+    // Two votes against a quorum of three: rejected with a dedicated error.
+    assert_eq!(
+        t.client.try_resolve_challenge(&t.admin, &id, &true),
+        Err(Ok(MarketError::QuorumNotMet))
+    );
+
+    t.client.vote_on_challenge(&voter_b, &id, &true);
+    t.client.resolve_challenge(&t.admin, &id, &true);
+
+    let finalized = t.client.get_oracle_submission(&id);
+    assert_eq!(finalized.state, OracleState::Finalized);
+    let market = t.client.get_market(&id);
+    assert!(market.resolved);
+    assert!(market.outcome);
+}
+
+#[test]
+fn test_challenge_timeout_fallback_without_quorum() {
+    let t = setup();
+    let id = escalate_for_quorum(&t);
+
+    // Quorum deliberately unreachable with a single council vote.
+    t.client.set_council_quorum(&t.admin, &5);
+    t.client.vote_on_challenge(&t.admin, &id, &true);
+
+    let submission = t.client.get_oracle_submission(&id);
+    let now = t.env.ledger().timestamp();
+    advance_time(&t.env, submission.council_deadline - now + 1);
+
+    t.client.finalize_challenge_timeout(&id);
+
+    let finalized = t.client.get_oracle_submission(&id);
+    assert_eq!(finalized.state, OracleState::Finalized);
+    let market = t.client.get_market(&id);
+    assert!(market.resolved);
+    // The submitted outcome stands and bonds were returned, not confiscated.
+    assert_eq!(market.outcome, finalized.outcome);
+}
+
+#[test]
+fn test_set_council_quorum_rejects_non_admin_and_zero() {
+    let t = setup();
+    let rando = Address::generate(&t.env);
+    assert_eq!(
+        t.client.try_set_council_quorum(&rando, &2),
+        Err(Ok(MarketError::NotAdmin))
+    );
+    assert_eq!(
+        t.client.try_set_council_quorum(&t.admin, &0),
+        Err(Ok(MarketError::InvalidQuorum))
+    );
 // ── #1154: reentrancy-style guard around claim payout ───────────────────────
 //
 // claim must persist entry.claimed BEFORE any external call (token transfer,

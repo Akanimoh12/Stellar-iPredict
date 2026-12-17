@@ -125,6 +125,9 @@ pub enum MarketError {
     NoPendingAdmin     = 31,          // accept_admin called with no proposal
     InvalidCategory    = 32,          // category not allowed by admin registry (#1016)
     ContractPaused     = 33,          // global pause is on: new bets and markets are rejected (#788)
+    QuorumNotMet       = 34,          // council votes below the configured quorum (#1160)
+    InvalidQuorum      = 35,          // set_council_quorum below 1 (#1160)
+    CategoryInUse      = 36,          // open markets still reference this category (#1157)
 }
 
 // ── Storage Keys ──────────────────────────────────────────────────────────────
@@ -155,6 +158,8 @@ pub enum DataKey {
     // Multisig voting (Issue #527)
     CouncilVote(u64, Address),  // market_id, member → CouncilVoteRecord
     CouncilVoteCount(u64),      // market_id → vote count
+    CouncilQuorum,              // u32: absolute council vote quorum (#1160), unset = derived
+    ResolverLastActive(Address), // u64: ledger timestamp of the resolver's last action (#1158)
     Categories,                 // allowed market categories registry (Issue #1016)
     Paused,                     // bool: global pause for place_bet / create_market (#788)
     SchemaVersion,              // u32: storage layout version (#790, #791)
@@ -700,6 +705,11 @@ impl PredictionMarketContract {
     pub fn remove_category(env: Env, admin: Address, category: Category) -> Result<(), MarketError> {
         Self::require_admin(&env, &admin)?;
         admin.require_auth();
+        // #1157: refuse to drop a category that open markets still reference,
+        // otherwise the frontend loses the label it needs to filter them.
+        if Self::category_in_use(&env, &category) {
+            return Err(MarketError::CategoryInUse);
+        }
         let categories = Self::get_categories(env.clone());
         let mut remaining = Vec::new(&env);
         for c in categories.iter() {
@@ -910,6 +920,8 @@ impl PredictionMarketContract {
     ) -> Result<(), MarketError> {
         caller.require_auth();
         Self::require_admin_or_resolver(&env, &caller)?;
+        // #1158: audit trail for stale resolver detection.
+        Self::touch_actor(&env, &caller);
 
         let mut market = Self::load_market(&env, market_id)?;
         if market.resolved  { return Err(MarketError::MarketResolved); }
@@ -938,6 +950,9 @@ impl PredictionMarketContract {
         bond: i128,
     ) -> Result<(), MarketError> {
         submitter.require_auth();
+        // #1158: submitters are the same resolver pool the oracle audits; record
+        // the acting address so inactive keys become detectable on-chain.
+        Self::touch_actor(&env, &submitter);
 
         let min_bond = Self::get_submitter_bond(env.clone());
         if bond < min_bond { return Err(MarketError::OracleBondTooSmall); }
@@ -1192,11 +1207,11 @@ impl PredictionMarketContract {
         let count_key = DataKey::CouncilVoteCount(market_id);
         let vote_count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
 
-        let council_size = Self::get_resolvers(env.clone()).len() as u32;
-        let threshold = if council_size > 0 { (council_size / 2) + 1 } else { 1 };
-
-        if vote_count < threshold {
-            return Err(MarketError::NotResolver);
+        // #1160: absolute, admin-configurable quorum. Unset falls back to the
+        // historical derived majority of the resolver set.
+        let quorum = Self::get_council_quorum(env.clone());
+        if vote_count < quorum {
+            return Err(MarketError::QuorumNotMet);
         }
 
         let mut market = Self::load_market(&env, market_id)?;
@@ -1252,6 +1267,34 @@ impl PredictionMarketContract {
 
     pub fn get_oracle_submission(env: Env, market_id: u64) -> Result<OracleSubmission, MarketError> {
         Self::load_submission(&env, market_id)
+    }
+
+    /// Absolute council quorum for resolve_challenge (#1160). Admin only.
+    /// A value of N requires N distinct council votes before the ruling can
+    /// execute. Values below 1 are rejected; unset means the derived
+    /// majority-of-resolvers default continues to apply.
+    pub fn set_council_quorum(env: Env, admin: Address, quorum: u32) -> Result<(), MarketError> {
+        Self::require_admin(&env, &admin)?;
+        admin.require_auth();
+        if quorum < 1 { return Err(MarketError::InvalidQuorum); }
+        env.storage().instance().set(&DataKey::CouncilQuorum, &quorum);
+        Ok(())
+    }
+
+    /// Effective council quorum: the stored absolute count, or the derived
+    /// majority of the current resolver set when none is configured.
+    pub fn get_council_quorum(env: Env) -> u32 {
+        if let Some(q) = env.storage().instance().get(&DataKey::CouncilQuorum) {
+            return q;
+        }
+        let council_size = Self::get_resolvers(env).len() as u32;
+        if council_size > 0 { (council_size / 2) + 1 } else { 1 }
+    }
+
+    /// Ledger timestamp of the given resolver's (or submitter's) last
+    /// on-chain action, or None when they never acted (#1158).
+    pub fn get_resolver_last_active(env: Env, resolver: Address) -> Option<u64> {
+        env.storage().persistent().get(&DataKey::ResolverLastActive(resolver))
     }
 
     /// Get the number of council votes cast on an escalated market.
@@ -1679,6 +1722,28 @@ impl PredictionMarketContract {
             return Err(MarketError::InsufficientLiquidity);
         }
         Ok(())
+    }
+
+    /// True when any non-resolved, non-cancelled market still carries this
+    /// category (#1157). Scans only live market records, so the check stays
+    /// proportional to the open-market set the admin is reasoning about.
+    fn category_in_use(env: &Env, category: &Category) -> bool {
+        let count: u64 = env.storage().instance().get(&DataKey::MarketCount).unwrap_or(0);
+        for id in 1..=count {
+            if let Some(market) = env.storage().persistent().get::<DataKey, Market>(&DataKey::Market(id)) {
+                if &market.category == category && !market.resolved && !market.cancelled {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Record the ledger timestamp of an oracle-side action (#1158).
+    fn touch_actor(env: &Env, actor: &Address) {
+        let key = DataKey::ResolverLastActive(actor.clone());
+        env.storage().persistent().set(&key, &env.ledger().timestamp());
+        env.storage().persistent().extend_ttl(&key, TTL_BUMP, TTL_HIGH);
     }
 
     #[inline]

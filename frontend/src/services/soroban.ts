@@ -13,6 +13,9 @@ import { NETWORK, ADMIN_PUBLIC_KEY, resolveSorobanUrl } from "@/config/network";
 import { AppErrorType } from "@/types";
 import type { AppError, TransactionResult } from "@/types";
 import * as cache from "@/services/cache";
+import { createLogger } from "@/utils/logger";
+
+const log = createLogger("soroban");
 
 const XLM_BALANCE_TTL = 15_000;
 
@@ -222,7 +225,7 @@ export async function buildAndSendTx(
     try {
       prepared = await server.prepareTransaction(tx);
     } catch (simErr) {
-      console.error("[iPredict] Simulation/prepare failed:", simErr);
+      log.error("simulation/prepare failed", { method, err: simErr });
       const simMsg = simErr instanceof Error ? simErr.message : String(simErr);
       return {
         success: false,
@@ -236,7 +239,7 @@ export async function buildAndSendTx(
     try {
       signedXdr = await signTransaction(txXdr);
     } catch (signErr) {
-      console.error("[iPredict] Wallet signing failed:", signErr);
+      log.error("wallet signing failed", { method, err: signErr });
       const signMsg = signErr instanceof Error ? signErr.message : extractErrorMessage(signErr);
       return {
         success: false,
@@ -262,10 +265,10 @@ export async function buildAndSendTx(
         const feeBumpXdr = await requestFeeBump(signedXdr, prepared.fee);
         if (feeBumpXdr) {
           txToSubmit = TransactionBuilder.fromXDR(feeBumpXdr, getNetworkPassphrase());
-          console.log("[iPredict] Fee bump applied by sponsor");
+          log.info("fee bump applied by sponsor", { method });
         }
       } catch (bumpErr) {
-        console.warn("[iPredict] Fee bump request failed, falling back to user-paid:", bumpErr);
+        log.warn("fee bump request failed, falling back to user-paid", { method, err: bumpErr });
       }
     }
 
@@ -273,8 +276,8 @@ export async function buildAndSendTx(
 
     // 7. Check immediate send status
     if (sendResponse.status === "ERROR") {
-      console.error("[iPredict] sendTransaction ERROR:", JSON.stringify(sendResponse, null, 2));
       const errorDetail = extractSendError(sendResponse);
+      log.error("transaction rejected", { method, hash: sendResponse.hash, detail: errorDetail });
       return {
         success: false,
         error: `Transaction rejected: ${errorDetail}`,
@@ -293,13 +296,16 @@ export async function buildAndSendTx(
     try {
       onSubmitted?.(sendResponse.hash);
     } catch (callbackError) {
-      console.warn("[iPredict] Could not record submitted transaction:", callbackError);
+      log.warn("could not record submitted transaction", {
+        hash: sendResponse.hash,
+        err: callbackError,
+      });
     }
 
     // 8. Poll for confirmation
     return await resumeTransaction(sendResponse.hash);
   } catch (err) {
-    console.error("[iPredict] buildAndSendTx unexpected error:", err);
+    log.error("buildAndSendTx unexpected error", { method, err });
     throw classifyError(err);
   }
 }

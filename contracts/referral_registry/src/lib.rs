@@ -8,6 +8,8 @@ use soroban_sdk::{
 const WELCOME_BONUS_POINTS: u64 = 5;
 const WELCOME_BONUS_TOKENS: i128 = 1_0000000;
 const REFERRAL_BET_POINTS: u64 = 3;
+/// Default lifetime XLM a single referrer can earn (#804): 1,000 XLM in stroops.
+const DEFAULT_EARNINGS_CAP: i128 = 1_000 * 10_000_000;
 
 #[contracterror]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -20,6 +22,7 @@ pub enum ReferralError {
     SelfReferral       = 5,
     NotAdmin           = 6,
     NoPendingAdmin     = 7,
+    InvalidCap         = 8,
 }
 
 #[contracttype]
@@ -44,6 +47,7 @@ pub enum DataKey {
     TokenContract,
     LeaderboardContract,
     XlmSacContract,
+    EarningsCap,
 }
 
 // Lever A: packed registrant profile — one storage slot instead of three.
@@ -110,6 +114,16 @@ impl ReferralRegistryContract {
         Self::require_admin(&env, &admin)?;
         admin.require_auth();
         env.storage().instance().set(&DataKey::XlmSacContract, &xlm_sac);
+        Ok(())
+    }
+
+    /// Set the lifetime XLM (in stroops) each referrer can earn. Admin only.
+    /// Zero stops referral payouts; lowering it never claws back past earnings. (#804)
+    pub fn set_earnings_cap(env: Env, admin: Address, cap: i128) -> Result<(), ReferralError> {
+        Self::require_admin(&env, &admin)?;
+        admin.require_auth();
+        if cap < 0 { return Err(ReferralError::InvalidCap); }
+        env.storage().instance().set(&DataKey::EarningsCap, &cap);
         Ok(())
     }
 
@@ -184,6 +198,10 @@ impl ReferralRegistryContract {
         Ok(())
     }
 
+    /// Pay `referral_fee` to the user's referrer and return true. With no referrer,
+    /// or when the payment would take them past the earnings cap (#804), return the
+    /// whole fee to the market and return false. The fee is never split, because the
+    /// market books it from this bool alone.
     pub fn credit(
         env: Env,
         caller: Address,
@@ -193,9 +211,12 @@ impl ReferralRegistryContract {
         caller.require_auth();
         Self::require_market_contract(&env, &caller)?;
         // Lever A: resolve referrer via packed Profile (new) or legacy key (old).
-        let referrer: Option<Address> = Self::load_profile(&env, &user).and_then(|p| p.referrer);
-        match referrer {
-            Some(ref_addr) => {
+        let payee = Self::load_profile(&env, &user)
+            .and_then(|p| p.referrer)
+            .map(|r| (Self::get_earnings(env.clone(), r.clone()), r))
+            .filter(|(earned, _)| earned.saturating_add(referral_fee) <= Self::get_earnings_cap(env.clone()));
+        match payee {
+            Some((earnings, ref_addr)) => {
                 let xlm_sac: Address = env.storage().instance().get(&DataKey::XlmSacContract).unwrap();
                 token::Client::new(&env, &xlm_sac).transfer(
                     &env.current_contract_address(), &ref_addr, &referral_fee,
@@ -206,8 +227,6 @@ impl ReferralRegistryContract {
                     &Symbol::new(&env, "add_bonus_pts"),
                     vec![&env, env.current_contract_address().into_val(&env), ref_addr.clone().into_val(&env), REFERRAL_BET_POINTS.into_val(&env)],
                 );
-                let earnings: i128 = env.storage().persistent()
-                    .get(&DataKey::ReferralEarnings(ref_addr.clone())).unwrap_or(0);
                 env.storage().persistent()
                     .set(&DataKey::ReferralEarnings(ref_addr.clone()), &(earnings + referral_fee));
                 ReferralCreditedEvent {
@@ -269,6 +288,10 @@ impl ReferralRegistryContract {
 
     pub fn get_earnings(env: Env, user: Address) -> i128 {
         env.storage().persistent().get(&DataKey::ReferralEarnings(user)).unwrap_or(0)
+    }
+
+    pub fn get_earnings_cap(env: Env) -> i128 {
+        env.storage().instance().get(&DataKey::EarningsCap).unwrap_or(DEFAULT_EARNINGS_CAP)
     }
 
     pub fn has_referrer(env: Env, user: Address) -> bool {

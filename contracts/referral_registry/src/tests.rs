@@ -478,3 +478,104 @@ fn test_legacy_user_without_referrer() {
     assert_eq!(s.client.get_referrer(&legacy_user), None);
     assert!(!s.client.has_referrer(&legacy_user));
 }
+
+// ── Earnings cap per referrer (#804) ─────────────────────────────────────────
+
+/// Register a new user under `referrer`.
+fn referred_user(t: &TestSetup, referrer: &Address) -> Address {
+    let user = Address::generate(&t.env);
+    t.client.register_referral(
+        &user,
+        &String::from_str(&t.env, "Bettor"),
+        &Some(referrer.clone()),
+    );
+    user
+}
+
+/// Mirror place_bet: move the fee into the registry, then credit it.
+fn fund_and_credit(t: &TestSetup, user: &Address, fee: i128) -> bool {
+    StellarAssetClient::new(&t.env, &t.xlm_sac_id).mint(&t.referral_id, &fee);
+    t.client.credit(&t.market, user, &fee)
+}
+
+#[test]
+fn test_earnings_cap_is_inclusive_and_returns_excess_fee_to_market() {
+    let t = setup();
+    let referrer = Address::generate(&t.env);
+    // Two users under one referrer: the cap covers the whole referral tree.
+    let (first, second) = (referred_user(&t, &referrer), referred_user(&t, &referrer));
+    let xlm = TokenClient::new(&t.env, &t.xlm_sac_id);
+    let lb = leaderboard::LeaderboardContractClient::new(&t.env, &t.leaderboard_id);
+    t.client.set_earnings_cap(&t.admin, &10_000_000);
+
+    assert!(fund_and_credit(&t, &first, 6_000_000));
+    assert!(fund_and_credit(&t, &second, 4_000_000)); // lands exactly on the cap
+    assert!(!fund_and_credit(&t, &second, 1)); // one stroop over
+
+    let event = ReferralCreditedEvent {
+        user: second,
+        referrer: None,
+        amount: 1,
+    };
+    assert_eq!(
+        t.env.events().all().filter_by_contract(&t.referral_id),
+        vec![
+            &t.env,
+            (
+                t.referral_id.clone(),
+                event.topics(&t.env),
+                event.data(&t.env)
+            )
+        ],
+    );
+    assert_eq!(t.client.get_earnings(&referrer), 10_000_000);
+    assert_eq!(xlm.balance(&referrer), 10_000_000);
+    assert_eq!(xlm.balance(&t.market), 1);
+    assert_eq!(xlm.balance(&t.referral_id), 0);
+    assert_eq!(lb.get_points(&referrer), 6); // no bonus points for the capped bet
+}
+
+#[test]
+fn test_earnings_cap_is_per_referrer() {
+    let t = setup();
+    let (capped, fresh) = (Address::generate(&t.env), Address::generate(&t.env));
+    let (a, b) = (referred_user(&t, &capped), referred_user(&t, &fresh));
+    t.client.set_earnings_cap(&t.admin, &5_000_000);
+
+    assert!(fund_and_credit(&t, &a, 5_000_000));
+    assert!(!fund_and_credit(&t, &a, 5_000_000));
+    assert!(fund_and_credit(&t, &b, 5_000_000));
+}
+
+#[test]
+fn test_earnings_cap_can_be_raised_lowered_and_zeroed() {
+    let t = setup();
+    let referrer = Address::generate(&t.env);
+    let user = referred_user(&t, &referrer);
+    assert_eq!(t.client.get_earnings_cap(), 1_000 * 10_000_000);
+
+    t.client.set_earnings_cap(&t.admin, &0);
+    assert!(!fund_and_credit(&t, &user, 5_000_000));
+    t.client.set_earnings_cap(&t.admin, &5_000_000);
+    assert!(fund_and_credit(&t, &user, 5_000_000));
+
+    // Below what was already earned: payouts stop, past earnings stay.
+    t.client.set_earnings_cap(&t.admin, &1_000_000);
+    assert!(!fund_and_credit(&t, &user, 1));
+    assert_eq!(t.client.get_earnings(&referrer), 5_000_000);
+}
+
+#[test]
+fn test_set_earnings_cap_rejects_non_admin_and_negative() {
+    let t = setup();
+    let rando = Address::generate(&t.env);
+    assert_eq!(
+        t.client.try_set_earnings_cap(&rando, &1),
+        Err(Ok(ReferralError::NotAdmin))
+    );
+    assert_eq!(
+        t.client.try_set_earnings_cap(&t.admin, &-1),
+        Err(Ok(ReferralError::InvalidCap))
+    );
+    assert_eq!(t.client.get_earnings_cap(), 1_000 * 10_000_000);
+}

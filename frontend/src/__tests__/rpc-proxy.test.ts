@@ -20,7 +20,7 @@ function makeReq(body: unknown, origin?: string): NextRequest {
     headers: {
       "content-type": "application/json",
       ...(origin ? { origin } : {}),
-      "x-forwarded-for": `10.0.0.${Math.floor(Math.random() * 250) + 1}`,
+      "x-vercel-forwarded-for": `10.0.0.${Math.floor(Math.random() * 250) + 1}`,
     },
     body: JSON.stringify(body),
   });
@@ -51,7 +51,7 @@ describe("RPC proxy — security", () => {
         "content-type": "application/json",
         "content-length": "20000",
         origin: ALLOWED,
-        "x-forwarded-for": "10.2.2.2",
+        "x-vercel-forwarded-for": "10.2.2.2",
       },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLatestLedger", params: "x" }),
     });
@@ -92,7 +92,7 @@ describe("RPC proxy — security", () => {
   it("rejects invalid JSON body", async () => {
     const req = new NextRequest("https://ipredict-stellar.vercel.app/api/rpc", {
       method: "POST",
-      headers: { "content-type": "application/json", origin: ALLOWED, "x-forwarded-for": "10.1.1.1" },
+      headers: { "content-type": "application/json", origin: ALLOWED, "x-vercel-forwarded-for": "10.1.1.1" },
       body: "{not json",
     });
     const res = await POST(req);
@@ -136,7 +136,7 @@ describe("RPC proxy — rate limiting", () => {
       headers: {
         "content-type": "application/json",
         origin: ALLOWED,
-        "x-forwarded-for": ip,
+        "x-vercel-forwarded-for": ip,
       },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLatestLedger" }),
     });
@@ -159,6 +159,37 @@ describe("RPC proxy — rate limiting", () => {
 
     // Budgets are per-IP: another client is unaffected.
     expect((await POST(makeReqFromIp("203.0.113.78"))).status).toBe(200);
+  });
+
+  it("does not trust a caller-supplied x-forwarded-for value", async () => {
+    mockUpstream({ sequence: 1 });
+    const trustedIp = "203.0.113.90";
+
+    for (let i = 0; i < 60; i++) {
+      const req = new NextRequest("https://ipredict-stellar.vercel.app/api/rpc", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: ALLOWED,
+          "x-vercel-forwarded-for": trustedIp,
+          "x-forwarded-for": `198.51.100.${i}`,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: i, method: "getLatestLedger" }),
+      });
+      expect((await POST(req)).status).toBe(200);
+    }
+
+    const blocked = new NextRequest("https://ipredict-stellar.vercel.app/api/rpc", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: ALLOWED,
+        "x-vercel-forwarded-for": trustedIp,
+        "x-forwarded-for": "198.51.100.255",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 61, method: "getLatestLedger" }),
+    });
+    expect((await POST(blocked)).status).toBe(429);
   });
 });
 

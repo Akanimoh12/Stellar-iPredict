@@ -3,11 +3,18 @@
 import React from "react";
 import { FiCheck, FiX } from "react-icons/fi";
 import Spinner from "./Spinner";
+import { NETWORK } from "@/config/network";
 
 type TxStep = "building" | "signing" | "submitting" | "confirmed" | "failed";
 
 interface TxProgressProps {
   step: TxStep;
+  hash?: string;
+}
+
+function explorerUrl(hash: string): string {
+  const network = NETWORK.name === "testnet" ? "testnet" : "public";
+  return `https://stellar.expert/explorer/${network}/tx/${encodeURIComponent(hash)}`;
 }
 
 const STEPS: { key: TxStep; label: string }[] = [
@@ -21,7 +28,7 @@ function getStepIndex(step: TxStep): number {
   return STEPS.findIndex((s) => s.key === step);
 }
 
-export default function TxProgress({ step }: TxProgressProps) {
+export default function TxProgress({ step, hash }: TxProgressProps) {
   if (step === "failed") {
     return (
       <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20">
@@ -36,8 +43,9 @@ export default function TxProgress({ step }: TxProgressProps) {
   const currentIdx = getStepIndex(step);
 
   return (
-    <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-surface/60 border border-surface-border">
-      {STEPS.map((s, i) => {
+    <div className="space-y-2 px-4 py-3 rounded-xl bg-surface/60 border border-surface-border">
+      <div className="flex items-center gap-3">
+        {STEPS.map((s, i) => {
         const isComplete = i < currentIdx;
         const isCurrent = i === currentIdx;
 
@@ -76,7 +84,18 @@ export default function TxProgress({ step }: TxProgressProps) {
             )}
           </React.Fragment>
         );
-      })}
+        })}
+      </div>
+      {step === "confirmed" && hash && (
+        <a
+          href={explorerUrl(hash)}
+          target="_blank"
+          rel="noreferrer"
+          className="block text-xs text-primary-400 hover:text-primary-300 underline"
+        >
+          View transaction in Stellar Expert
+        </a>
+      )}
     </div>
   );
 }

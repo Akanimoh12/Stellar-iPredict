@@ -445,7 +445,7 @@ export default function BettingPanel({
 
       {/* Tx progress */}
       {stage !== "idle" && stage !== "confirmed" && (
-        <TxProgress step={stageTxStep(stage)} />
+        <TxProgress step={stageTxStep(stage)} hash={result?.hash} />
       )}
 
       {/* Error message */}
@@ -550,6 +550,7 @@ export default function BettingPanel({
           <div className="text-center text-sm text-accent-green font-medium">
             Bet placed successfully!
           </div>
+          <TxProgress step="confirmed" hash={result?.hash} />
           <ShareBetButton
             question={market.question}
             amount={amount}

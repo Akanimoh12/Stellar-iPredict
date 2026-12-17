@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AppErrorType } from "@/types";
 
 const h = vi.hoisted(() => {
   const state = {
@@ -191,22 +190,24 @@ describe("buildAndSendTx", () => {
       .mockResolvedValueOnce({ status: "SUCCESS" });
 
     const result = callTx();
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(1000);
 
     await expect(result).resolves.toEqual({ success: true, hash: TX_HASH });
     expect(h.server.getTransaction).toHaveBeenCalledTimes(2);
   });
 
-  it("throws a timeout error after the polling budget is exhausted", async () => {
+  it("returns a pending result after the polling budget is exhausted", async () => {
     vi.useFakeTimers();
     h.server.getTransaction.mockResolvedValue({ status: "NOT_FOUND" });
 
     const result = callTx();
-    await vi.advanceTimersByTimeAsync(90_000);
+    await vi.advanceTimersByTimeAsync(600_000);
 
-    await expect(result).rejects.toMatchObject({
-      type: AppErrorType.TIMEOUT,
-      message: "Transaction confirmation timed out",
+    await expect(result).resolves.toMatchObject({
+      success: false,
+      status: "pending",
+      hash: TX_HASH,
+      error: expect.stringContaining("may still confirm"),
     });
     expect(h.server.getTransaction).toHaveBeenCalledTimes(45);
   });

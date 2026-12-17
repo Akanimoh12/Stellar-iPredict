@@ -30,6 +30,7 @@ pub enum ReferralError {
     InvalidName        = 9,  // display name empty or over MAX_DISPLAY_NAME_LEN (#1151)
     ReferralLimitReached = 10, // referrer already at the configured max (#1150)
     NotRegistered      = 11, // set_display_name for a user without a profile (#1151)
+    NotRegistered      = 9,  // #1152: admin clear on a user with no profile
 }
 
 #[contracttype]
@@ -79,6 +80,11 @@ pub struct ReferralRegisteredEvent {
 pub struct DisplayNameSetEvent {
     pub user: Address,
     pub display_name: String,
+#[contractevent(topics = ["referral", "display_name_cleared"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisplayNameClearedEvent {
+    pub user: Address,
+    pub cleared_by: Address,
 }
 
 #[contractevent(topics = ["referral", "credited"])]
@@ -171,6 +177,25 @@ impl ReferralRegistryContract {
             env.storage().persistent().set(&DataKey::DisplayName(user.clone()), &display_name);
         }
         DisplayNameSetEvent { user, display_name }.publish(&env);
+    /// Remove an abusive or impersonating display name (#1152). Admin only.
+    /// The profile entry survives with an empty name so the leaderboard and
+    /// indexer refresh to a blank label; an event announces the clear.
+    pub fn clear_display_name(env: Env, admin: Address, user: Address) -> Result<(), ReferralError> {
+        Self::require_admin(&env, &admin)?;
+        admin.require_auth();
+        let mut profile = Self::load_profile(&env, &user)
+            .ok_or(ReferralError::NotRegistered)?;
+        profile.display_name = String::from_str(&env, "");
+        env.storage().persistent().set(&DataKey::Profile(user.clone()), &profile);
+        // Legacy registrants keep a DisplayName key; blank it too so every read
+        // path (packed Profile and legacy fallback) agrees on the cleared state.
+        if env.storage().persistent().has(&DataKey::DisplayName(user.clone())) {
+            env.storage().persistent().set(
+                &DataKey::DisplayName(user.clone()),
+                &String::from_str(&env, ""),
+            );
+        }
+        DisplayNameClearedEvent { user, cleared_by: admin }.publish(&env);
         Ok(())
     }
 

@@ -10,7 +10,9 @@ import {
   getMarketUrl,
 } from "@/utils/share";
 import { stroopsToXlm } from "@/utils/stroops";
+import { formatNumber } from "@/utils/helpers";
 import { FiX, FiCopy, FiCheck, FiExternalLink } from "react-icons/fi";
+import { t } from "@/i18n";
 
 interface SocialShareModalProps {
   question: string;
@@ -119,13 +121,13 @@ export default function SocialShareModal({
         <button
           onClick={onClose}
           className="absolute top-4 right-4 p-2 rounded-lg text-slate-400 hover:text-white hover:bg-surface-hover transition-colors"
-          aria-label="Close"
+          aria-label={t.common.close}
         >
           <FiX className="w-5 h-5" />
         </button>
 
         <h3 id="share-modal-title" className="font-heading font-semibold text-lg mb-2">
-          Share Your Prediction
+          {t.share.title}
         </h3>
         <p className="text-sm text-slate-400 mb-5 line-clamp-2">
           {question}
@@ -140,10 +142,10 @@ export default function SocialShareModal({
                 : "bg-accent-red/20 text-accent-red"
             }`}
           >
-            {side}
+            {side === "YES" ? t.common.yes : t.common.no}
           </span>
           <span className="text-sm text-slate-300">
-            {stroopsToXlm(amount).toFixed(2)} XLM
+            {formatNumber(stroopsToXlm(amount), 2)} XLM
           </span>
         </div>
 
@@ -175,7 +177,7 @@ export default function SocialShareModal({
             <FiCopy className="w-5 h-5 text-slate-400" />
           )}
           <span className="text-sm font-medium">
-            {copied ? "Link Copied!" : "Copy Link"}
+            {copied ? t.share.copied : t.share.copy}
           </span>
         </button>
       </div>

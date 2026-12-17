@@ -10,14 +10,15 @@ import { FiPlusCircle, FiImage, FiClock, FiHelpCircle, FiTag } from "react-icons
 import Spinner from "@/components/ui/Spinner";
 import TxProgress from "@/components/ui/TxProgress";
 import type { TxStage } from "@/hooks/useClaim";
+import { t } from "@/i18n";
 
 const DURATION_PRESETS = [
-  { label: "1 Hour", seconds: 3600 },
-  { label: "6 Hours", seconds: 21600 },
-  { label: "1 Day", seconds: 86400 },
-  { label: "3 Days", seconds: 259200 },
-  { label: "7 Days", seconds: 604800 },
-  { label: "30 Days", seconds: 2592000 },
+  { label: t.admin.durations.hour1, seconds: 3600 },
+  { label: t.admin.durations.hour6, seconds: 21600 },
+  { label: t.admin.durations.day1, seconds: 86400 },
+  { label: t.admin.durations.day3, seconds: 259200 },
+  { label: t.admin.durations.day7, seconds: 604800 },
+  { label: t.admin.durations.day30, seconds: 2592000 },
 ];
 
 // Whole hours inside the contract's MIN_MARKET_DURATION (1h) and MAX_MARKET_DURATION (365d).
@@ -80,17 +81,17 @@ export default function CreateMarketForm() {
         setSuccess(true);
         setQuestion("");
         setImageUrl("");
-        showToast("Market created successfully!", "success");
+        showToast(t.admin.marketCreated, "success");
         setTimeout(() => setStage("idle"), 3000);
       } else {
         setStage("failed");
-        const msg = result.error || "Failed to create market";
+        const msg = result.error || t.admin.createFailed;
         setError(msg);
         showToast(msg, "error");
       }
     } catch (err) {
       setStage("failed");
-      setError(err instanceof Error ? err.message : "Unknown error");
+      setError(err instanceof Error ? err.message : t.common.unknownError);
     } finally {
       submittingRef.current = false;
     }
@@ -102,7 +103,7 @@ export default function CreateMarketForm() {
     <div className="card">
       <h3 className="font-heading font-semibold text-lg mb-5 flex items-center gap-2">
         <FiPlusCircle className="w-5 h-5 text-primary-400" />
-        Create Market
+        {t.admin.createMarket}
       </h3>
 
       <div className="space-y-5">
@@ -110,10 +111,10 @@ export default function CreateMarketForm() {
         <div>
           <label className="flex items-center gap-2 text-sm text-slate-400 mb-1.5">
             <FiHelpCircle className="w-3.5 h-3.5" />
-            Question
+            {t.admin.question}
           </label>
           <textarea
-            placeholder="Will Bitcoin reach $100K by end of 2025?"
+            placeholder={t.admin.questionPlaceholder}
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             rows={3}
@@ -129,7 +130,7 @@ export default function CreateMarketForm() {
         <div>
           <label className="flex items-center gap-2 text-sm text-slate-400 mb-1.5">
             <FiTag className="w-3.5 h-3.5" />
-            Category
+            {t.admin.category}
           </label>
           <div className="flex flex-wrap gap-2">
             {MARKET_CATEGORIES.map((cat) => (
@@ -142,7 +143,7 @@ export default function CreateMarketForm() {
                     : "bg-surface-hover text-slate-400 hover:text-white border border-surface-border"
                 }`}
               >
-                {cat}
+                {t.categories[cat]}
               </button>
             ))}
           </div>
@@ -152,7 +153,7 @@ export default function CreateMarketForm() {
         <div>
           <label className="flex items-center gap-2 text-sm text-slate-400 mb-1.5">
             <FiImage className="w-3.5 h-3.5" />
-            Image URL <span className="text-slate-600">(optional)</span>
+            {t.admin.imageUrl} <span className="text-slate-600">{t.common.optional}</span>
           </label>
           <input
             type="url"
@@ -167,7 +168,7 @@ export default function CreateMarketForm() {
         <div>
           <label className="flex items-center gap-2 text-sm text-slate-400 mb-2">
             <FiClock className="w-3.5 h-3.5" />
-            Duration
+            {t.admin.duration}
           </label>
 
           <div className="flex flex-wrap gap-2 mb-3">
@@ -195,7 +196,7 @@ export default function CreateMarketForm() {
                   : "bg-surface-hover text-slate-400 hover:text-white"
               }`}
             >
-              Custom
+              {t.admin.custom}
             </button>
           </div>
 
@@ -213,7 +214,7 @@ export default function CreateMarketForm() {
                 aria-invalid={customDuration !== "" && !isCustomValid}
                 className="w-24 px-3 py-2 rounded-xl bg-surface-hover border border-surface-border text-white text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/50"
               />
-              <span className="text-sm text-slate-500">hours</span>
+              <span className="text-sm text-slate-500">{t.admin.hours}</span>
             </div>
           )}
         </div>
@@ -221,7 +222,7 @@ export default function CreateMarketForm() {
         {stage !== "idle" && <TxProgress step={stage} />}
         {error && <p className="text-sm text-accent-red">{error}</p>}
         {success && stage === "confirmed" && (
-          <p className="text-sm text-accent-green">Market created successfully!</p>
+          <p className="text-sm text-accent-green">{t.admin.marketCreated}</p>
         )}
 
         <button
@@ -230,7 +231,7 @@ export default function CreateMarketForm() {
           className="btn-primary w-full flex items-center justify-center gap-2 disabled:opacity-50"
         >
           {isSubmitting ? <Spinner size="sm" /> : <FiPlusCircle className="w-4 h-4" />}
-          {isSubmitting ? "Creating..." : "Create Market"}
+          {isSubmitting ? t.admin.creating : t.admin.createMarket}
         </button>
       </div>
     </div>

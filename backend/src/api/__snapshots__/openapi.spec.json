@@ -482,6 +482,197 @@
         ]
       }
     },
+    "/api/markets/search": {
+      "get": {
+        "description": "Full-text search over market questions, ranked by relevance. Returns the same market shape as the list endpoint.",
+        "parameters": [
+          {
+            "description": "Search keywords. Required, non-empty, and at most 100 characters after trimming.",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page number (1-indexed). (page - 1) × limit must not exceed 10000; use cursor-based pagination for deeper results.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Results per page (maximum 100)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "limit": {
+                      "type": "number"
+                    },
+                    "markets": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bet_count": {
+                            "type": "number"
+                          },
+                          "cancelled": {
+                            "type": "boolean"
+                          },
+                          "category": {
+                            "type": "string"
+                          },
+                          "created_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "creator": {
+                            "type": "string"
+                          },
+                          "end_time": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "number"
+                          },
+                          "image_url": {
+                            "type": [
+                              "null",
+                              "string"
+                            ]
+                          },
+                          "outcome": {
+                            "type": [
+                              "null",
+                              "boolean"
+                            ]
+                          },
+                          "question": {
+                            "type": "string"
+                          },
+                          "resolved": {
+                            "type": "boolean"
+                          },
+                          "total_no": {
+                            "type": "string"
+                          },
+                          "total_yes": {
+                            "type": "string"
+                          },
+                          "updated_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "question",
+                          "image_url",
+                          "category",
+                          "end_time",
+                          "total_yes",
+                          "total_no",
+                          "resolved",
+                          "outcome",
+                          "cancelled",
+                          "creator",
+                          "bet_count",
+                          "created_at",
+                          "updated_at"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "page": {
+                      "type": "number"
+                    },
+                    "total": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "markets",
+                    "total",
+                    "page",
+                    "limit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response",
+            "headers": {
+              "Cache-Control": {
+                "description": "Cache directives. max-age mirrors the server-side Redis search TTL (30s), keyed on the normalised query.",
+                "schema": {
+                  "example": "public, max-age=30, stale-while-revalidate=30",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Search markets by keyword in the question text",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
     "/api/markets/unmappable": {
       "get": {
         "description": "Candidate set for the oracle's mappability sweep (#745). The backend does not know which markets an adapter can query, so it returns open, un-cancelled markets ordered by end_time ascending. Markets already past end_time lead the list: they are the ones holding stakes with no resolution path.",

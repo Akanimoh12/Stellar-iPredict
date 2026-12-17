@@ -76,6 +76,19 @@ for SERVICE in "${SERVICES[@]}"; do
   fi
 done
 
+# ── Contract WASM hash manifest (#1168) ──────────────────────────────────────
+step "Contract WASM hash manifest"
+info "Running: ./scripts/verify-wasm-hashes.sh"
+if [[ -d "$ROOT/contracts/target/wasm32-unknown-unknown/release" ]]; then
+  if "$ROOT/scripts/verify-wasm-hashes.sh"; then
+    pass "contract WASM hashes match the manifest"
+  else
+    fail "contract WASM hash check FAILED (see output above)"
+  fi
+else
+  info "No built contract WASM found — skipping the hash manifest check."
+fi
+
 # ── Summary ───────────────────────────────────────────────────────────────────
 echo ""
 echo -e "${BOLD}╔══════════════════════════════════════╗${NC}"

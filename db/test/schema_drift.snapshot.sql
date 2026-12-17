@@ -581,6 +581,7 @@ COMMENT ON COLUMN schema_drift_check.leaderboard_rebuild_checkpoint.updated_at I
 CREATE TABLE schema_drift_check.markets (
  id bigint NOT NULL,
  question text NOT NULL,
+ search_vector tsvector,
  image_url text,
  category character varying(20) NOT NULL,
  end_time bigint NOT NULL,
@@ -1150,6 +1151,11 @@ CREATE INDEX idx_markets_created_at ON schema_drift_check.markets USING btree (c
 --
 
 CREATE INDEX idx_markets_resolved ON schema_drift_check.markets USING btree (resolved, end_time);
+--
+-- Name: idx_markets_search_vector; Type: INDEX; Schema: schema_drift_check; Owner: -
+--
+
+CREATE INDEX idx_markets_search_vector ON schema_drift_check.markets USING gin (search_vector);
 
 
 --

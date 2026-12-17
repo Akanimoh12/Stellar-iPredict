@@ -81,6 +81,14 @@ export function marketsListKey(
   );
 }
 
+export function marketsSearchKey(
+  query: string,
+  page: number,
+  limit: number
+): CacheKey {
+  return cacheKey("markets", "search", query, page, limit);
+}
+
 export function leaderboardKey(): CacheKey {
   return cacheKey("leaderboard", "top20");
 }
@@ -109,6 +117,9 @@ export const CACHE_TTLS = {
   statsGlobal: 60,
   bets: 30,
   odds: 30,
+  // Search keys are keyed on the normalised query, so each distinct query
+  // gets its own short-lived entry rather than a shared one.
+  marketsSearch: 30,
   // Short: a status page polls often, and a stale health signal is worse than
   // an extra query. Long enough to absorb a burst of pollers.
   statusFeed: 15,
@@ -122,6 +133,7 @@ export const CACHE_TTL_MS = {
   statsGlobal: CACHE_TTLS.statsGlobal * 1_000,
   bets: CACHE_TTLS.bets * 1_000,
   odds: CACHE_TTLS.odds * 1_000,
+  marketsSearch: CACHE_TTLS.marketsSearch * 1_000,
   statusFeed: CACHE_TTLS.statusFeed * 1_000,
 } as const;
 
@@ -133,6 +145,7 @@ export const CACHE_KEYS = {
   statsGlobal: statsKey,
   bets: betsKey,
   odds: oddsKey,
+  marketsSearch: marketsSearchKey,
   statusFeed: statusKey,
 } as const;
 
@@ -178,6 +191,12 @@ export const CACHE_REGISTRY = {
     build: oddsKey,
     ttl: CACHE_TTLS.odds,
     ttlSeconds: CACHE_TTLS.odds,
+  },
+  marketsSearch: {
+    key: marketsSearchKey,
+    build: marketsSearchKey,
+    ttl: CACHE_TTLS.marketsSearch,
+    ttlSeconds: CACHE_TTLS.marketsSearch,
   },
 } as const;
 

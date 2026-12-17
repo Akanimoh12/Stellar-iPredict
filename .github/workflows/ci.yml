@@ -132,6 +132,10 @@ jobs:
         working-directory: contracts
         run: cargo build --release --target wasm32-unknown-unknown --workspace
 
+      - name: Verify committed WASM hashes match the build (#1168)
+        working-directory: contracts
+        run: ../scripts/verify-wasm-hashes.sh
+
       - name: Check contract WASM sizes
         working-directory: contracts
         run: |

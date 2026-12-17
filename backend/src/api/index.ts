@@ -138,6 +138,12 @@ export const PUBLIC_ROUTES: readonly PublicRouteDefinition[] = Object.freeze([
   },
   {
     method: "GET",
+    url: "/api/markets/search",
+    auth: "public",
+    reason: "Public read-only keyword search over market questions (#1169)",
+  },
+  {
+    method: "GET",
     url: "/api/markets/unmappable",
     auth: "public",
     reason: "Public read-only list of markets flagged with unmappable or ambiguous resolution conditions",

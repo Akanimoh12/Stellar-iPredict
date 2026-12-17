@@ -14,6 +14,10 @@ const DEFAULT_EARNINGS_CAP: i128 = 1_000 * 10_000_000;
 const MAX_DISPLAY_NAME_LEN: u32 = 32;
 /// Default referrals-per-referrer cap (#1150). Zero disables the guard.
 const DEFAULT_REFERRAL_LIMIT: u32 = 0;
+/// Most referral links `register_referral` follows above the chosen referrer
+/// when checking that the chain does not lead back to the registering user
+/// (#803). A chain of exactly this many links is still checked to its top.
+pub const MAX_REFERRAL_CHAIN_DEPTH: u32 = 32;
 
 #[contracterror]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -30,6 +34,11 @@ pub enum ReferralError {
     InvalidName        = 9,  // display name empty or over MAX_DISPLAY_NAME_LEN (#1151)
     ReferralLimitReached = 10, // referrer already at the configured max (#1150)
     NotRegistered      = 11, // no profile: set_display_name (#1151), admin clear (#1152)
+    /// The referrer's chain leads back to the registering user (#803).
+    ReferralCycle      = 12,
+    /// The referrer's chain is deeper than `MAX_REFERRAL_CHAIN_DEPTH`, so it
+    /// could not be proven cycle-free (#803).
+    ReferralChainTooDeep = 13,
 }
 
 #[contracttype]
@@ -237,9 +246,7 @@ impl ReferralRegistryContract {
             return Err(ReferralError::InvalidName);
         }
         if let Some(ref ref_addr) = referrer {
-            if *ref_addr == user {
-                return Err(ReferralError::SelfReferral);
-            }
+            Self::check_referral_chain(&env, &user, ref_addr)?;
             let limit = Self::get_referral_limit(env.clone());
             if limit > 0 && Self::get_referral_count(env.clone(), ref_addr.clone()) >= limit {
                 return Err(ReferralError::ReferralLimitReached);
@@ -384,6 +391,34 @@ impl ReferralRegistryContract {
 
     pub fn is_registered(env: Env, user: Address) -> bool {
         Self::load_profile(&env, &user).is_some()
+    }
+
+    /// Reject a referrer that would make the referral graph cyclic (#803):
+    /// the user themselves (A -> A), or anyone whose referrer chain leads back
+    /// to the user (A -> B -> A, A -> B -> C -> A, ...).
+    ///
+    /// The user is not registered yet, so they have no referrer of their own:
+    /// if they appear in `referrer`'s chain at all, they are its topmost entry.
+    /// That is only possible if somebody already named them as a referrer,
+    /// which `ReferralCount(user)` records, so the common case costs one read
+    /// and only users who were referenced before registering walk the chain.
+    fn check_referral_chain(env: &Env, user: &Address, referrer: &Address) -> Result<(), ReferralError> {
+        if referrer == user {
+            return Err(ReferralError::SelfReferral);
+        }
+        if Self::get_referral_count(env.clone(), user.clone()) == 0 {
+            return Ok(());
+        }
+        let mut current = referrer.clone();
+        // One read per link, plus the read that finds the chain's top.
+        for _ in 0..=MAX_REFERRAL_CHAIN_DEPTH {
+            match Self::load_profile(env, &current).and_then(|p| p.referrer) {
+                None => return Ok(()),
+                Some(next) if next == *user => return Err(ReferralError::ReferralCycle),
+                Some(next) => current = next,
+            }
+        }
+        Err(ReferralError::ReferralChainTooDeep)
     }
 
     fn display_name_len(name: &String) -> u32 {

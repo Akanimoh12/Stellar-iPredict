@@ -12,7 +12,10 @@ const SECONDS_PER_HOUR: u64 = 3_600;
 const SECONDS_PER_DAY: u64 = 24 * SECONDS_PER_HOUR;
 const STROOPS_PER_XLM: i128 = 10_000_000;
 
-const MIN_BET: i128 = STROOPS_PER_XLM; // 1 XLM
+// 1 XLM. Kept as a literal: frontend/src/__tests__/components/BettingPanel.test.tsx
+// parses it to keep the UI's MIN_BET_XLM in step with the contract.
+const MIN_BET: i128 = 10_000_000;
+const _: () = assert!(MIN_BET == STROOPS_PER_XLM);
 
 const MAX_BETS_PER_USER: u32 = 20;
 /// Sliding window `create_market` is rate-limited over (#799).

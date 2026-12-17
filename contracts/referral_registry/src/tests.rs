@@ -579,3 +579,210 @@ fn test_set_earnings_cap_rejects_non_admin_and_negative() {
     );
     assert_eq!(t.client.get_earnings_cap(), 1_000 * 10_000_000);
 }
+
+// ── #1150: max referrals per referrer ─────────────────────────────────────────
+
+#[test]
+fn test_referral_limit_rejects_registration_past_the_cap() {
+    let t = setup();
+    let referrer = Address::generate(&t.env);
+
+    t.client.set_referral_limit(&t.admin, &2);
+    assert_eq!(t.client.get_referral_limit(), 2);
+
+    for _ in 0..2 {
+        let user = Address::generate(&t.env);
+        t.client.register_referral(
+            &user,
+            &String::from_str(&t.env, "Capped"),
+            &Some(referrer.clone()),
+        );
+    }
+    assert_eq!(t.client.get_referral_count(&referrer), 2);
+
+    // Third referral is rejected with the dedicated limit error.
+    let extra = Address::generate(&t.env);
+    assert_eq!(
+        t.client.try_register_referral(
+            &extra,
+            &String::from_str(&t.env, "Over"),
+            &Some(referrer.clone()),
+        ),
+        Err(Ok(ReferralError::ReferralLimitReached))
+    );
+    assert_eq!(t.client.get_referral_count(&referrer), 2);
+
+    // Limit of 0 disables the guard.
+    t.client.set_referral_limit(&t.admin, &0);
+    t.client.register_referral(
+        &extra,
+        &String::from_str(&t.env, "Over"),
+        &Some(referrer.clone()),
+    );
+    assert_eq!(t.client.get_referral_count(&referrer), 3);
+}
+
+#[test]
+fn test_set_referral_limit_rejects_non_admin() {
+    let t = setup();
+    let rando = Address::generate(&t.env);
+    assert_eq!(
+        t.client.try_set_referral_limit(&rando, &5),
+        Err(Ok(ReferralError::NotAdmin))
+    );
+    assert_eq!(t.client.get_referral_limit(), 0);
+}
+
+// ── #1151: user-owned display name updates ───────────────────────────────────
+
+#[test]
+fn test_set_display_name_by_owner_updates_and_emits_event() {
+    let t = setup();
+    let user = Address::generate(&t.env);
+    let no_ref: Option<Address> = None;
+    t.client.register_referral(
+        &user,
+        &String::from_str(&t.env, "TypoName"),
+        &no_ref,
+    );
+
+    let thirty_two: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"; // 32 bytes
+    let long_name = String::from_bytes(&t.env, thirty_two);
+
+    t.client.set_display_name(&user, &long_name);
+    assert_eq!(t.client.get_display_name(&user), long_name);
+
+    let event = DisplayNameSetEvent {
+        user: user.clone(),
+        display_name: long_name,
+    };
+    assert_eq!(
+        t.env.events().all().filter_by_contract(&t.referral_id),
+        vec![&t.env, (
+            t.referral_id.clone(),
+            event.topics(&t.env),
+            event.data(&t.env),
+        )],
+    );
+}
+
+#[test]
+fn test_set_display_name_enforces_length_bounds() {
+    let t = setup();
+    let user = Address::generate(&t.env);
+    let no_ref: Option<Address> = None;
+    t.client.register_referral(
+        &user,
+        &String::from_str(&t.env, "Valid"),
+        &no_ref,
+    );
+
+    let empty = String::from_str(&t.env, "");
+    assert_eq!(
+        t.client.try_set_display_name(&user, &empty),
+        Err(Ok(ReferralError::InvalidName))
+    );
+
+    let too_long = String::from_bytes(&t.env, b"0123456789012345678901234567890123"); // 33 bytes
+    assert_eq!(
+        t.client.try_set_display_name(&user, &too_long),
+        Err(Ok(ReferralError::InvalidName))
+    );
+
+    // Registration itself now validates names too.
+    let late = Address::generate(&t.env);
+    assert_eq!(
+        t.client.try_register_referral(&late, &empty, &no_ref),
+        Err(Ok(ReferralError::InvalidName))
+    );
+}
+
+#[test]
+fn test_set_display_name_rejects_unregistered_caller() {
+    let t = setup();
+    let nobody = Address::generate(&t.env);
+    assert_eq!(
+        t.client.try_set_display_name(
+            &nobody,
+            &String::from_str(&t.env, "Ghost"),
+        ),
+        Err(Ok(ReferralError::NotRegistered))
+    );
+}
+
+// ── #1148 / #1149: token minter enumeration and approve expiration ───────────
+// These exercise the ipredict_token contract through its client, which this
+// suite already deploys, keeping the token-side regression tests alongside the
+// registry tests that share the same fixture.
+
+#[test]
+fn test_get_minters_reflects_add_and_remove() {
+    let t = setup();
+    // setup() authorizes leaderboard, market and referral as minters.
+    let minters = t.token_client.get_minters();
+    assert_eq!(minters.len(), 3);
+    let has = |v: &soroban_sdk::Vec<Address>, a: Address| v.iter().any(|m| m == a);
+    assert!(has(&minters, t.leaderboard_id.clone()));
+    assert!(has(&minters, t.market_id.clone()));
+    assert!(has(&minters, t.referral_id.clone()));
+
+    t.token_client.remove_minter(&t.market_id);
+    let after_remove = t.token_client.get_minters();
+    assert_eq!(after_remove.len(), 2);
+    assert!(!has(&after_remove, t.market_id.clone()));
+
+    t.token_client.set_minter(&t.market_id);
+    let after_add = t.token_client.get_minters();
+    assert_eq!(after_add.len(), 3);
+    assert!(has(&after_add, t.market_id.clone()));
+}
+
+#[test]
+fn test_set_minter_beyond_max_fails_with_dedicated_error() {
+    let t = setup();
+    // Three minters already exist; push the bounded set to its cap of 16.
+    for _ in 3..16 {
+        let extra = Address::generate(&t.env);
+        t.token_client.set_minter(&extra);
+    }
+    assert_eq!(t.token_client.get_minters().len(), 16);
+
+    let overflow = Address::generate(&t.env);
+    assert_eq!(
+        t.token_client.try_set_minter(&overflow),
+        Err(Ok(ipredict_token::TokenError::TooManyMinters))
+    );
+    assert_eq!(t.token_client.get_minters().len(), 16);
+
+    // Removing one frees a slot again.
+    t.token_client.remove_minter(&t.referral_id);
+    t.token_client.set_minter(&overflow);
+    assert_eq!(t.token_client.get_minters().len(), 16);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #9)")]
+fn test_approve_with_past_expiration_and_nonzero_amount_rejected() {
+    let t = setup();
+    let owner = Address::generate(&t.env);
+    let spender = Address::generate(&t.env);
+    let now = t.env.ledger().sequence();
+
+    t.token_client.approve(&owner, &spender, &100_i128, &(now - 1));
+}
+
+#[test]
+fn test_approve_with_past_expiration_and_zero_amount_allowed() {
+    let t = setup();
+    let owner = Address::generate(&t.env);
+    let spender = Address::generate(&t.env);
+    let now = t.env.ledger().sequence();
+
+    // Zero amount is the revoke form: no expiration sanity check applies.
+    t.token_client.approve(&owner, &spender, &0_i128, &(now - 1));
+    assert_eq!(t.token_client.allowance(&owner, &spender), 0);
+
+    // A future expiration still stores the full allowance.
+    t.token_client.approve(&owner, &spender, &250_i128, &(now + 1_000));
+    assert_eq!(t.token_client.allowance(&owner, &spender), 250);
+}

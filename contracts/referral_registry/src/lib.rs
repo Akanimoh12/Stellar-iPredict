@@ -29,8 +29,7 @@ pub enum ReferralError {
     InvalidCap         = 8,
     InvalidName        = 9,  // display name empty or over MAX_DISPLAY_NAME_LEN (#1151)
     ReferralLimitReached = 10, // referrer already at the configured max (#1150)
-    NotRegistered      = 11, // set_display_name for a user without a profile (#1151)
-    NotRegistered      = 9,  // #1152: admin clear on a user with no profile
+    NotRegistered      = 11, // no profile: set_display_name (#1151), admin clear (#1152)
 }
 
 #[contracttype]
@@ -80,6 +79,8 @@ pub struct ReferralRegisteredEvent {
 pub struct DisplayNameSetEvent {
     pub user: Address,
     pub display_name: String,
+}
+
 #[contractevent(topics = ["referral", "display_name_cleared"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DisplayNameClearedEvent {
@@ -177,6 +178,9 @@ impl ReferralRegistryContract {
             env.storage().persistent().set(&DataKey::DisplayName(user.clone()), &display_name);
         }
         DisplayNameSetEvent { user, display_name }.publish(&env);
+        Ok(())
+    }
+
     /// Remove an abusive or impersonating display name (#1152). Admin only.
     /// The profile entry survives with an empty name so the leaderboard and
     /// indexer refresh to a blank label; an event announces the clear.

@@ -22,6 +22,9 @@ struct TestSetup {
     leaderboard_id: Address,
     xlm_sac_id: Address,
     referral_id: Address,
+    // Used by the ipredict_token minter/approve tests (#1148, #1149).
+    token_client: ipredict_token::IPredictTokenContractClient<'static>,
+    market_id: Address,
 }
 
 fn setup() -> TestSetup {
@@ -59,6 +62,8 @@ fn setup() -> TestSetup {
     token_client.set_minter(&leaderboard_id);
     // Legacy: referral no longer mints directly, kept harmless.
     token_client.set_minter(&referral_id);
+    // The market contract is a minter on mainnet too (#1148 tests expect it).
+    token_client.set_minter(&market);
 
     // Register a SAC for native XLM
     let xlm_sac_id = env.register_stellar_asset_contract(admin.clone());
@@ -70,11 +75,13 @@ fn setup() -> TestSetup {
         env,
         client: referral_client,
         admin,
-        market,
+        market: market.clone(),
         token_id,
         leaderboard_id,
         xlm_sac_id,
         referral_id,
+        token_client,
+        market_id: market,
     }
 }
 
@@ -637,10 +644,6 @@ fn test_set_referral_limit_rejects_non_admin() {
 
 #[test]
 fn test_set_display_name_by_owner_updates_and_emits_event() {
-// ── #1152: admin clear of an abusive display name ───────────────────────────
-
-#[test]
-fn test_admin_clears_display_name_and_emits_event() {
     let t = setup();
     let user = Address::generate(&t.env);
     let no_ref: Option<Address> = None;
@@ -659,19 +662,6 @@ fn test_admin_clears_display_name_and_emits_event() {
     let event = DisplayNameSetEvent {
         user: user.clone(),
         display_name: long_name,
-        &String::from_str(&t.env, "OffensiveName"),
-        &no_ref,
-    );
-
-    t.client.clear_display_name(&t.admin, &user);
-
-    assert_eq!(t.client.get_display_name(&user), String::from_str(&t.env, ""));
-    // Registration itself survives the clear.
-    assert!(t.client.is_registered(&user));
-
-    let event = DisplayNameClearedEvent {
-        user: user.clone(),
-        cleared_by: t.admin.clone(),
     };
     assert_eq!(
         t.env.events().all().filter_by_contract(&t.referral_id),
@@ -711,23 +701,6 @@ fn test_set_display_name_enforces_length_bounds() {
     assert_eq!(
         t.client.try_register_referral(&late, &empty, &no_ref),
         Err(Ok(ReferralError::InvalidName))
-fn test_clear_display_name_rejects_non_admin() {
-    let t = setup();
-    let user = Address::generate(&t.env);
-    let rando = Address::generate(&t.env);
-    let no_ref: Option<Address> = None;
-    t.client.register_referral(
-        &user,
-        &String::from_str(&t.env, "Victim"),
-        &no_ref,
-    );
-    assert_eq!(
-        t.client.try_clear_display_name(&rando, &user),
-        Err(Ok(ReferralError::NotAdmin))
-    );
-    assert_eq!(
-        t.client.get_display_name(&user),
-        String::from_str(&t.env, "Victim")
     );
 }
 
@@ -819,7 +792,64 @@ fn test_approve_with_past_expiration_and_zero_amount_allowed() {
     // A future expiration still stores the full allowance.
     t.token_client.approve(&owner, &spender, &250_i128, &(now + 1_000));
     assert_eq!(t.token_client.allowance(&owner, &spender), 250);
-#[should_panic(expected = "Error(Contract, #9)")]
+}
+
+// ── #1152: admin clear of an abusive display name ───────────────────────────
+
+#[test]
+fn test_admin_clears_display_name_and_emits_event() {
+    let t = setup();
+    let user = Address::generate(&t.env);
+    let no_ref: Option<Address> = None;
+    t.client.register_referral(
+        &user,
+        &String::from_str(&t.env, "OffensiveName"),
+        &no_ref,
+    );
+
+    t.client.clear_display_name(&t.admin, &user);
+
+    assert_eq!(t.client.get_display_name(&user), String::from_str(&t.env, ""));
+    // Registration itself survives the clear.
+    assert!(t.client.is_registered(&user));
+
+    let event = DisplayNameClearedEvent {
+        user: user.clone(),
+        cleared_by: t.admin.clone(),
+    };
+    assert_eq!(
+        t.env.events().all().filter_by_contract(&t.referral_id),
+        vec![&t.env, (
+            t.referral_id.clone(),
+            event.topics(&t.env),
+            event.data(&t.env),
+        )],
+    );
+}
+
+#[test]
+fn test_clear_display_name_rejects_non_admin() {
+    let t = setup();
+    let user = Address::generate(&t.env);
+    let rando = Address::generate(&t.env);
+    let no_ref: Option<Address> = None;
+    t.client.register_referral(
+        &user,
+        &String::from_str(&t.env, "Victim"),
+        &no_ref,
+    );
+    assert_eq!(
+        t.client.try_clear_display_name(&rando, &user),
+        Err(Ok(ReferralError::NotAdmin))
+    );
+    assert_eq!(
+        t.client.get_display_name(&user),
+        String::from_str(&t.env, "Victim")
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #11)")] // NotRegistered
 fn test_clear_display_name_rejects_unregistered_user() {
     let t = setup();
     let nobody = Address::generate(&t.env);

@@ -44,7 +44,7 @@ export default function PlatformStats() {
         totalVolume,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load stats");
+      setError(err instanceof Error ? err.message : t.admin.loadStatsFailed);
     } finally {
       setLoading(false);
     }

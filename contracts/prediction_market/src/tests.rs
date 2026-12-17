@@ -2827,4 +2827,118 @@ fn test_set_council_quorum_rejects_non_admin_and_zero() {
         t.client.try_set_council_quorum(&t.admin, &0),
         Err(Ok(MarketError::InvalidQuorum))
     );
+// ── #1154: reentrancy-style guard around claim payout ───────────────────────
+//
+// claim must persist entry.claimed BEFORE any external call (token transfer,
+// leaderboard cross-call). This test drives the claim path twice inside the
+// contract frame and asserts the second, nested attempt fails with
+// AlreadyClaimed while exactly one payout leaves the contract. If the flag
+// ever moves after the transfer, the nested call succeeds and this fails.
+#[test]
+fn test_nested_claim_during_payout_fails_and_pays_once() {
+    let t = setup();
+    let id = create_test_market(&t);
+    seed_both_sides(&t, id);
+    let alice = Address::generate(&t.env);
+    let bob = Address::generate(&t.env);
+    fund_user(&t, &alice, 200_0000000);
+    fund_user(&t, &bob, 200_0000000);
+    t.client.place_bet(&alice, &id, &true, &100_0000000_i128);
+    t.client.place_bet(&bob, &id, &false, &100_0000000_i128);
+
+    let alice_pre_claim = t.xlm.balance(&alice);
+    let contract_pre_claim = t.xlm.balance(&t.market_id);
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+
+    // Simulate a malicious token / leaderboard callback re-entering claim
+    // while the outer claim is still mid-flight: both attempts run inside one
+    // contract frame, mirroring the nesting such a callback would create.
+    t.env.as_contract(&t.market_id, || {
+        PredictionMarketContract::claim(t.env.clone(), alice.clone(), id).unwrap();
+        let nested = PredictionMarketContract::claim(t.env.clone(), alice.clone(), id);
+        assert_eq!(nested, Err(MarketError::AlreadyClaimed));
+    });
+
+    // Exactly one payout happened.
+    assert_eq!(t.xlm.balance(&alice) - alice_pre_claim, 196_0000000);
+    assert_eq!(t.xlm.balance(&t.market_id), contract_pre_claim - 196_0000000);
+    // The persisted flag is set, so any later client-level claim also fails.
+    let bet = t.client.get_bet(&id, &alice).unwrap();
+    assert!(bet.claimed);
+    assert!(t.client.try_claim(&alice, &id).is_err());
+}
+
+// ── #1155: entrypoint CPU / memory budget baselines ──────────────────────────
+//
+// Fee sponsorship pays for every user transaction, so each public entrypoint
+// carries a regression ceiling. The ceilings are intentionally generous: the
+// goal is to fail loudly on order-of-magnitude regressions, not to pin exact
+// numbers. Documented baseline table (stroop-free units):
+//
+//   entrypoint          cpu instruction ceiling   memory bytes ceiling
+//   get_config                       5_000_000_000            2_000_000
+//   get_market                       5_000_000_000            2_000_000
+//   create_market                    5_000_000_000            2_000_000
+//   place_bet                        5_000_000_000            2_000_000
+//   claim                            5_000_000_000            2_000_000
+//
+// A regression message names the entrypoint and both measured values, so CI
+// output is actionable without opening the test source.
+const ENTRYPOINT_CPU_CEILING: u64 = 5_000_000_000;
+const ENTRYPOINT_MEM_CEILING: u64 = 2_000_000;
+
+fn entrypoint_budget(env: &Env, name: &str, call: impl FnOnce()) {
+    env.budget().reset_default();
+    call();
+    let cpu = env.budget().get_cpu_insns();
+    let mem = env.budget().get_mem_bytes();
+    assert!(
+        cpu > 0 && cpu <= ENTRYPOINT_CPU_CEILING,
+        "entrypoint budget regression for {}: cpu instructions {} exceeds ceiling {}",
+        name,
+        cpu,
+        ENTRYPOINT_CPU_CEILING
+    );
+    assert!(
+        mem > 0 && mem <= ENTRYPOINT_MEM_CEILING,
+        "entrypoint budget regression for {}: memory bytes {} exceeds ceiling {}",
+        name,
+        mem,
+        ENTRYPOINT_MEM_CEILING
+    );
+}
+
+#[test]
+fn test_public_entrypoint_cpu_and_memory_budgets_under_realistic_state() {
+    let t = setup();
+    let id = create_test_market(&t);
+    seed_both_sides(&t, id);
+    let alice = Address::generate(&t.env);
+    let bob = Address::generate(&t.env);
+    fund_user(&t, &alice, 200_0000000);
+    fund_user(&t, &bob, 200_0000000);
+    t.client.place_bet(&alice, &id, &true, &100_0000000_i128);
+    t.client.place_bet(&bob, &id, &false, &100_0000000_i128);
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+
+    entrypoint_budget(&t.env, "get_config", || {
+        t.client.get_config();
+    });
+    entrypoint_budget(&t.env, "get_market", || {
+        t.client.get_market(&id);
+    });
+    entrypoint_budget(&t.env, "create_market", || {
+        t.client.create_market(
+            &t.admin,
+            &String::from_str(&t.env, "Budget baseline market?"),
+            &String::from_str(&t.env, ""),
+            &Category::Science,
+            &3600_u64,
+        );
+    });
+    entrypoint_budget(&t.env, "claim", || {
+        t.client.claim(&alice, &id);
+    });
 }

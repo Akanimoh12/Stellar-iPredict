@@ -2594,3 +2594,39 @@ fn test_leaderboard_record_bet_from_market_does_not_double_count() {
     t.client.claim(&alice, &id);
     assert_eq!(bet_stats(&t, &alice), [1, 1, 0]);
 }
+
+// ── #804: a capped referrer's fee stays with the platform ─────────────────────
+
+#[test]
+fn test_capped_referral_fee_accrues_to_platform() {
+    let t = setup();
+    let id = create_test_market(&t);
+    let (user, referrer) = (Address::generate(&t.env), Address::generate(&t.env));
+    fund_user(&t, &user, 400_0000000);
+    t.referral_client.register_referral(
+        &user,
+        &String::from_str(&t.env, "Bettor"),
+        &Some(referrer.clone()),
+    );
+    // Room for exactly one 0.5 XLM referral fee.
+    t.referral_client.set_earnings_cap(&t.admin, &5_000_000);
+    let bet = || t.client.place_bet(&user, &id, &true, &100_0000000_i128);
+
+    bet();
+    assert_eq!(t.client.get_accumulated_fees(), 15_000_000);
+
+    // Capped: the platform books the full 2%. The second capped bet takes the
+    // cached "no referrer" path in place_bet.
+    bet();
+    assert_eq!(t.client.get_accumulated_fees(), 35_000_000);
+    bet();
+    assert_eq!(t.client.get_accumulated_fees(), 55_000_000);
+    assert_eq!(t.xlm.balance(&referrer), 5_000_000);
+
+    // Raising the cap resumes payouts despite that cached value.
+    t.referral_client.set_earnings_cap(&t.admin, &10_000_000);
+    bet();
+    assert_eq!(t.client.get_accumulated_fees(), 70_000_000);
+    assert_eq!(t.xlm.balance(&referrer), 10_000_000);
+    assert_eq!(t.xlm.balance(&t.referral_id), 0);
+}

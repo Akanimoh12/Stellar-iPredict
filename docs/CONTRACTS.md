@@ -70,6 +70,23 @@ and [Releasing](RELEASING.md#contracts).
 
 $$\text{Payout} = \frac{\text{UserBet}}{\text{WinningSidePool}} \times \text{TotalPool}$$
 
+`UserBet` is the bettor's net stake after fees. Both sides must meet the
+minimum-liquidity threshold before a market can be resolved. As a result,
+one-sided markets cannot reach any resolved payout case:
+
+| Bets | Attempted outcome | Example net pools (YES / NO) | Result |
+|------|-------------------|-----------------------------|--------|
+| All YES | YES | 98 XLM / 0 XLM | `resolve_market` returns `InsufficientLiquidity`; no payout |
+| All YES | NO | 98 XLM / 0 XLM | `resolve_market` returns `InsufficientLiquidity`; no payout |
+| All NO | NO | 0 XLM / 98 XLM | `resolve_market` returns `InsufficientLiquidity`; no payout |
+| All NO | YES | 0 XLM / 98 XLM | `resolve_market` returns `InsufficientLiquidity`; no payout |
+
+For example, if a single bettor sends 100 XLM on YES, the net YES pool is
+98 XLM and the NO pool is 0 XLM. Resolving YES would not refund 98 XLM, and
+resolving NO would not sweep 98 XLM to fees: both calls fail with
+`InsufficientLiquidity`, leaving the market unresolved. The same applies with
+YES and NO reversed. These markets must be cancelled rather than resolved.
+
 ### Fee model
 
 | Component | Rate | Recipient |

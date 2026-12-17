@@ -30,7 +30,6 @@ const MIN_SIDE_LIQUIDITY: i128 = MIN_BET;
 const TOTAL_FEE_BPS: i128 = 200;
 const PLATFORM_FEE_BPS: i128 = 150;
 const BPS_DENOM: i128 = 10_000;
-const NET_NUMERATOR: i128 = 9_800;
 
 const WIN_POINTS: u64 = 30;
 const LOSE_POINTS: u64 = 10;
@@ -821,14 +820,8 @@ impl PredictionMarketContract {
 
         let is_increase = existing.is_some();
 
-        // ── Fee calculation — use precomputed multipliers ─────────────────
-        let total_fee    = amount * TOTAL_FEE_BPS / BPS_DENOM;
-        let platform_fee = amount * PLATFORM_FEE_BPS / BPS_DENOM;
-        let referral_fee = total_fee - platform_fee;
-        let net          = amount * NET_NUMERATOR / BPS_DENOM;
-        // #795: assert fee splits never lose stroops
-        debug_assert_eq!(platform_fee + referral_fee + net, amount,
-            "fee split rounding: {} + {} + {} != {}", platform_fee, referral_fee, net, amount);
+        // ── Fee calculation ───────────────────────────────────────────────
+        let (platform_fee, referral_fee, net) = split_fee(amount);
 
         // OPT: one Config read instead of 4 separate instance reads
         let cfg = Self::load_config(&env)?;
@@ -1627,7 +1620,7 @@ impl PredictionMarketContract {
         // If winning_side == 0, the pool was swept to AccumulatedFees at resolve
         // time so the admin/fee-recipient can withdraw it via withdraw_fees().
         if is_winner && winning_side > 0 {
-            let payout = (entry.net * total_pool) / winning_side;
+            let payout = winner_payout(entry.net, total_pool, winning_side);
             token::Client::new(env, &cfg.xlm_sac).transfer(&this, user, &payout);
         }
 
@@ -1764,6 +1757,24 @@ impl PredictionMarketContract {
     }
 }
 
+/// Split a bet into (platform fee, referral fee, net stake).
+/// Exactly conserves the amount: `platform_fee + referral_fee + net == amount`.
+fn split_fee(amount: i128) -> (i128, i128, i128) {
+    let total_fee    = amount * TOTAL_FEE_BPS / BPS_DENOM;
+    let platform_fee = amount * PLATFORM_FEE_BPS / BPS_DENOM;
+    let referral_fee = total_fee - platform_fee;
+    let net          = amount - total_fee;
+    // #795: assert fee splits never lose stroops
+    debug_assert_eq!(platform_fee + referral_fee + net, amount,
+        "fee split rounding: {} + {} + {} != {}", platform_fee, referral_fee, net, amount);
+    (platform_fee, referral_fee, net)
+}
+
+/// Payout for a winning bet: pro-rata share of the pool.
+fn winner_payout(net: i128, total_pool: i128, winning_side: i128) -> i128 {
+    (net * total_pool) / winning_side
+}
+
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -1772,3 +1783,6 @@ mod test;
 
 #[cfg(test)]
 mod invariant;
+
+#[cfg(test)]
+mod fuzz;

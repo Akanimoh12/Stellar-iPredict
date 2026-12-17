@@ -1552,6 +1552,36 @@ fn test_reject_finalize_without_submission() {
 // ── 64. Council upholds the submission — bond math + conservation ────────────
 
 #[test]
+fn test_council_member_cannot_repeat_same_side_vote() {
+    let t = setup();
+    let m = expired_market_with_bets(&t);
+    let submitter = funded_user(&t, SUB_BOND);
+    let challenger = funded_user(&t, DIS_BOND);
+
+    t.client.submit_outcome(&submitter, &m.id, &true, &SUB_BOND);
+    t.client.challenge(&challenger, &m.id, &DIS_BOND);
+    t.client.vote_on_challenge(&t.admin, &m.id, &true);
+
+    assert!(t.client.try_vote_on_challenge(&t.admin, &m.id, &true).is_err());
+    assert_eq!(t.client.get_council_vote_count(&m.id), 1);
+}
+
+#[test]
+fn test_council_member_cannot_flip_vote() {
+    let t = setup();
+    let m = expired_market_with_bets(&t);
+    let submitter = funded_user(&t, SUB_BOND);
+    let challenger = funded_user(&t, DIS_BOND);
+
+    t.client.submit_outcome(&submitter, &m.id, &true, &SUB_BOND);
+    t.client.challenge(&challenger, &m.id, &DIS_BOND);
+    t.client.vote_on_challenge(&t.admin, &m.id, &true);
+
+    assert!(t.client.try_vote_on_challenge(&t.admin, &m.id, &false).is_err());
+    assert_eq!(t.client.get_council_vote_count(&m.id), 1);
+}
+
+#[test]
 fn test_council_upholds_submission_bond_math() {
     let t = setup();
     let m = expired_market_with_bets(&t);

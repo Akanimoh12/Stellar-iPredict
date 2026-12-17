@@ -579,3 +579,85 @@ fn test_set_earnings_cap_rejects_non_admin_and_negative() {
     );
     assert_eq!(t.client.get_earnings_cap(), 1_000 * 10_000_000);
 }
+
+// ── #1152: admin clear of an abusive display name ───────────────────────────
+
+#[test]
+fn test_admin_clears_display_name_and_emits_event() {
+    let t = setup();
+    let user = Address::generate(&t.env);
+    let no_ref: Option<Address> = None;
+    t.client.register_referral(
+        &user,
+        &String::from_str(&t.env, "OffensiveName"),
+        &no_ref,
+    );
+
+    t.client.clear_display_name(&t.admin, &user);
+
+    assert_eq!(t.client.get_display_name(&user), String::from_str(&t.env, ""));
+    // Registration itself survives the clear.
+    assert!(t.client.is_registered(&user));
+
+    let event = DisplayNameClearedEvent {
+        user: user.clone(),
+        cleared_by: t.admin.clone(),
+    };
+    assert_eq!(
+        t.env.events().all().filter_by_contract(&t.referral_id),
+        vec![&t.env, (
+            t.referral_id.clone(),
+            event.topics(&t.env),
+            event.data(&t.env),
+        )],
+    );
+}
+
+#[test]
+fn test_clear_display_name_rejects_non_admin() {
+    let t = setup();
+    let user = Address::generate(&t.env);
+    let rando = Address::generate(&t.env);
+    let no_ref: Option<Address> = None;
+    t.client.register_referral(
+        &user,
+        &String::from_str(&t.env, "Victim"),
+        &no_ref,
+    );
+    assert_eq!(
+        t.client.try_clear_display_name(&rando, &user),
+        Err(Ok(ReferralError::NotAdmin))
+    );
+    assert_eq!(
+        t.client.get_display_name(&user),
+        String::from_str(&t.env, "Victim")
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #9)")]
+fn test_clear_display_name_rejects_unregistered_user() {
+    let t = setup();
+    let nobody = Address::generate(&t.env);
+    t.client.clear_display_name(&t.admin, &nobody);
+}
+
+// Legacy-layout coverage: a pre-upgrade registrant is clearable too.
+#[test]
+fn test_admin_clears_legacy_display_name() {
+    let t = setup();
+    let legacy_user = Address::generate(&t.env);
+    t.env.as_contract(&t.referral_id, || {
+        t.env.storage().persistent().set(&DataKey::Registered(legacy_user.clone()), &true);
+        t.env.storage().persistent().set(
+            &DataKey::DisplayName(legacy_user.clone()),
+            &String::from_str(&t.env, "LegacyAbuser"),
+        );
+    });
+    t.client.clear_display_name(&t.admin, &legacy_user);
+    assert_eq!(
+        t.client.get_display_name(&legacy_user),
+        String::from_str(&t.env, "")
+    );
+    assert!(t.client.is_registered(&legacy_user));
+}

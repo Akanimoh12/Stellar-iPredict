@@ -964,20 +964,26 @@ fn test_create_multiple_markets() {
     assert_eq!(t.client.get_market(&id2).category, Category::Sports);
 }
 
-// ── 41. Empty-side resolution: pool goes to AccumulatedFees, admin can withdraw ─
+// ── 41. One-sided markets cannot resolve, regardless of outcome ───────────────
 
 #[test]
-#[should_panic(expected = "Error(Contract, #30)")] // InsufficientLiquidity
-fn test_reject_resolve_one_sided_market() {
+fn test_reject_resolve_one_sided_markets_for_both_sides_and_outcomes() {
     let t = setup();
-    let id = create_test_market(&t);
-    let alice = Address::generate(&t.env);
-    fund_user(&t, &alice, 200_0000000);
-
-    // Only YES bets — the NO side is empty, so the market cannot resolve
-    t.client.place_bet(&alice, &id, &true, &100_0000000_i128);
+    let scenarios = [(true, true), (true, false), (false, true), (false, false)];
+    let mut markets = Vec::new(&t.env);
+    for (picked_yes, _) in scenarios {
+        let id = create_test_market(&t);
+        let bettor = Address::generate(&t.env);
+        fund_user(&t, &bettor, 200_0000000);
+        t.client.place_bet(&bettor, &id, &picked_yes, &100_0000000_i128);
+        markets.push_back(id);
+    }
     advance_time(&t.env, 3601);
-    t.client.resolve_market(&t.admin, &id, &false);
+
+    for (index, (_, outcome)) in scenarios.iter().enumerate() {
+        let result = t.client.try_resolve_market(&t.admin, &markets.get(index as u32).unwrap(), outcome);
+        assert!(matches!(result, Err(Ok(MarketError::InsufficientLiquidity))));
+    }
 }
 
 // ── 42. Cancel accumulates fees on multiple bets correctly ────────────────────

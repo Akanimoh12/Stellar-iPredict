@@ -10,6 +10,9 @@ import {
   getMarkets,
   getResolutionDelayStatus,
   getUnmappableCandidates,
+  searchMarkets,
+  normaliseSearchQuery,
+  MARKET_SEARCH_MAX_QUERY_LENGTH,
   type Queryable,
   type MarketCategory,
 } from "../db/markets.js";
@@ -19,6 +22,7 @@ import { queryWithCancel, type CancellablePool } from "../db/pool.js";
 import {
   marketKey,
   marketsListKey,
+  marketsSearchKey,
   betsKey,
   oddsKey,
   CACHE_TTLS,
@@ -88,6 +92,22 @@ const marketsQuerySchema = z
     sort: z
       .enum(["newest", "volume", "ending_soon", "bettors"])
       .default("newest"),
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(MAX_PAGINATION_LIMIT).default(20),
+  })
+  .superRefine(({ page, limit }, ctx) => {
+    const offset = (page - 1) * limit;
+    if (offset > MAX_PAGINATION_OFFSET) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["page"],
+        message: `Requested page produces offset ${offset}, above the maximum ${MAX_PAGINATION_OFFSET}. Use cursor-based pagination for deeper results.`,
+      });
+    }
+  });
+
+const searchQuerySchema = z
+  .object({
     page: z.coerce.number().int().min(1).default(1),
     limit: z.coerce.number().int().min(1).max(MAX_PAGINATION_LIMIT).default(20),
   })
@@ -441,6 +461,108 @@ export function createMarketsRoutes(
       // an operator running it repeatedly should not hammer `markets`.
       reply.header("Cache-Control", cacheControlPublic(60));
       return getUnmappableCandidates(db);
+    }
+  );
+
+  // ── GET /api/markets/search (#1169) ────────────────────────────────────────
+  // Keyword search over market questions. Static path — Fastify matches it
+  // ahead of `/api/markets/:id`.
+  app.get(
+    "/api/markets/search",
+    {
+      schema: {
+        summary: "Search markets by keyword in the question text",
+        description:
+          "Full-text search over market questions, ranked by relevance. Returns the same market shape as the list endpoint.",
+        tags: ["markets"],
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            q: {
+              type: "string",
+              description: "Search keywords. Required, non-empty, and at most 100 characters after trimming.",
+            },
+            page: {
+              type: "integer",
+              minimum: 1,
+              description: `Page number (1-indexed). (page - 1) × limit must not exceed ${MAX_PAGINATION_OFFSET}; use cursor-based pagination for deeper results.`,
+            },
+            limit: {
+              type: "integer",
+              minimum: 1,
+              maximum: MAX_PAGINATION_LIMIT,
+              description: `Results per page (maximum ${MAX_PAGINATION_LIMIT})`,
+            },
+          },
+          required: ["q"],
+        },
+        response: {
+          200: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              markets: { type: "array", items: marketResponseSchema },
+              total: { type: "number" },
+              page: { type: "number" },
+              limit: { type: "number" },
+            },
+            required: ["markets", "total", "page", "limit"],
+          },
+          400: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const rawQuery = (request.query as { q?: unknown }).q;
+      const normalised =
+        typeof rawQuery === "string" ? normaliseSearchQuery(rawQuery) : null;
+
+      if (
+        normalised === null ||
+        normalised.length > MARKET_SEARCH_MAX_QUERY_LENGTH
+      ) {
+        return reply.status(400).send({
+          error: {
+            code: "BAD_REQUEST",
+            message: "q is required and must be a non-empty query of at most 100 characters",
+            requestId: request.id,
+          },
+        });
+      }
+
+      const parsed = searchQuerySchema.safeParse(request.query);
+      if (!parsed.success) {
+        return reply.status(400).send({
+          error: {
+            code: "BAD_REQUEST",
+            message: parsed.error.issues[0]?.message ?? "Invalid query parameters",
+            requestId: request.id,
+          },
+        });
+      }
+
+      const { page, limit } = parsed.data;
+      const ttl = CACHE_TTLS.marketsSearch;
+      const cancellableDb = withCancellation(
+        db,
+        request.abortSignal,
+        "GET /api/markets/search",
+      );
+
+      const loader = () =>
+        searchMarkets({ query: normalised, page, limit }, cancellableDb);
+      const result = redis
+        ? await getOrSet(redis, marketsSearchKey(normalised, page, limit), ttl, loader)
+        : await loader();
+
+      reply.header("Cache-Control", cacheControlPublic(ttl));
+      return reply.status(200).send({
+        markets: result.rows,
+        total: result.total,
+        page: result.page,
+        limit: result.limit,
+      });
     }
   );
 

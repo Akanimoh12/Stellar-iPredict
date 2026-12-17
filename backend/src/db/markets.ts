@@ -406,3 +406,73 @@ export async function getUnmappableCandidates(
     checkedAt: new Date(nowSeconds * 1000).toISOString(),
   };
 }
+
+// ── Full-text search over market questions (issue #1169) ─────────────────────
+//
+// Users can filter markets by category and status but not by keyword, so
+// finding one question out of thousands means scrolling. Search runs against
+// the generated `search_vector` column (migration 0032) through a GIN index,
+// ranked with `ts_rank` so the closest textual match leads the page.
+
+/** Maximum accepted length, in characters, of a search query. */
+export const MARKET_SEARCH_MAX_QUERY_LENGTH = 100;
+
+/** Hard cap on results per search, matched to MAX_PAGINATION_LIMIT. */
+export const MARKET_SEARCH_MAX_LIMIT = 100;
+
+export type MarketSearchInput = {
+  query: string;
+  page?: number;
+  limit?: number;
+};
+
+export type MarketSearchResult = GetMarketsResult;
+
+/**
+ * Normalises raw user input into a bounded, single-line query string:
+ * trimmed, whitespace-collapsed, and capped at
+ * {@link MARKET_SEARCH_MAX_QUERY_LENGTH} characters. Returns `null` when
+ * nothing searchable remains.
+ */
+export function normaliseSearchQuery(raw: string): string | null {
+  const collapsed = raw.replace(/\s+/g, " ").trim();
+  if (!collapsed) return null;
+  return collapsed.slice(0, MARKET_SEARCH_MAX_QUERY_LENGTH);
+}
+
+export async function searchMarkets(
+  { query, page = 1, limit = 20 }: MarketSearchInput,
+  db: Queryable = getDefaultDb(),
+): Promise<MarketSearchResult> {
+  const normalised = normaliseSearchQuery(query) ?? "";
+  if (!Number.isInteger(page) || page < 1) {
+    throw new Error("page must be a positive integer");
+  }
+  if (!Number.isInteger(limit) || limit < 1) {
+    throw new Error("limit must be a positive integer");
+  }
+
+  // `plainto_tsquery` builds a safe tsquery from plain text — operators in
+  // the input are treated as literals, never as tsquery syntax — so the
+  // sanitised query goes straight into the parameterised call.
+  const { rows } = await db.query<MarketRow & { total_count: number }>(
+    `SELECT
+       ${MARKET_COLUMNS},
+       COUNT(*) OVER ()::INT AS total_count
+     FROM markets
+     WHERE search_vector @@ plainto_tsquery('english', $1)
+     ORDER BY ts_rank(search_vector, plainto_tsquery('english', $1)) DESC,
+              created_at DESC,
+              id DESC
+     LIMIT $2 OFFSET $3`,
+    [normalised, Math.min(limit, MARKET_SEARCH_MAX_LIMIT), (page - 1) * limit],
+  );
+
+  const total = rows.length > 0 ? Number(rows[0].total_count) : 0;
+  return {
+    rows: rows.map(({ total_count: _total_count, ...row }) => row as MarketRow),
+    total,
+    page,
+    limit,
+  };
+}

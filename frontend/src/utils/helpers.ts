@@ -51,14 +51,30 @@ export function truncateAddress(addr: string): string {
   return `${addr.slice(0, 4)}...${addr.slice(-4)}`;
 }
 
+// Strict decimal: digits, an optional "." and more digits — nothing else.
+// parseFloat("12abc") === 12 and parseFloat("1e3") === 1000, silently accepting
+// garbage and exponent notation; this format must match the ENTIRE string.
+const STRICT_DECIMAL_RE = /^\d+(\.\d+)?$/;
+
+/**
+ * Parse a decimal amount string strictly. Returns NaN for anything that isn't
+ * plain digits with an optional decimal point — no exponents, signs, or
+ * trailing/leading garbage (e.g. "1e3", "12abc", "-5", "").
+ */
+export function parseStrictAmount(value: string): number {
+  const trimmed = value.trim();
+  if (!STRICT_DECIMAL_RE.test(trimmed)) return NaN;
+  return Number(trimmed);
+}
+
 /**
  * Validate a bet amount string against constraints.
- * - Must be a valid positive number
+ * - Must be a valid positive number in plain decimal form
  * - Must be >= 1 (XLM minimum)
  * - Must not exceed the user's balance
  */
 export function isValidAmount(amount: string, balance: number): boolean {
-  const parsed = parseFloat(amount);
+  const parsed = parseStrictAmount(amount);
   if (isNaN(parsed) || parsed < 1) return false;
   return parsed <= balance;
 }

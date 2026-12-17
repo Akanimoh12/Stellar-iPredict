@@ -3,17 +3,19 @@ import {
   Horizon,
   TransactionBuilder,
   Transaction,
+  FeeBumpTransaction,
   Contract,
   Networks,
-  Keypair,
   xdr,
   scValToNative,
 } from "@stellar/stellar-sdk";
-import { NETWORK, ADMIN_PUBLIC_KEY, SPONSOR_SECRET_KEY, resolveSorobanUrl } from "@/config/network";
-import { stroopsToXlm } from "@/utils/stroops";
+import { NETWORK, ADMIN_PUBLIC_KEY, resolveSorobanUrl } from "@/config/network";
 import { AppErrorType } from "@/types";
 import type { AppError, TransactionResult } from "@/types";
 import * as cache from "@/services/cache";
+import { createLogger } from "@/utils/logger";
+
+const log = createLogger("soroban");
 
 const XLM_BALANCE_TTL = 15_000;
 
@@ -138,6 +140,45 @@ async function pollTransaction(
   );
 }
 
+/** Continue checking a transaction that was already accepted by the RPC. */
+export async function resumeTransaction(hash: string): Promise<TransactionResult> {
+  const response = await pollTransaction(getSorobanServer(), hash);
+
+  if (response.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+    return { success: true, hash };
+  }
+
+  const onChainError = extractOnChainError(response);
+  return {
+    success: false,
+    hash,
+    error: friendlyContractError(onChainError) ?? `Transaction failed: ${onChainError}`,
+  };
+}
+
+/**
+ * Ask the server-side `/api/fee-bump` route to wrap an already-signed
+ * transaction in a sponsor-paid fee bump. Returns the signed fee-bump XDR, or
+ * null when no sponsor is configured or the request fails for any reason —
+ * callers fall back to submitting the plain signed transaction (user pays).
+ */
+async function requestFeeBump(signedTxXdr: string, preparedFee: string): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+
+  try {
+    const res = await fetch("/api/fee-bump", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ signedTxXdr, preparedFee }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.sponsored && typeof data.feeBumpXdr === "string" ? data.feeBumpXdr : null;
+  } catch {
+    return null;
+  }
+}
+
 // ── Core: buildAndSendTx ──────────────────────────────────────────────────────
 
 /**
@@ -155,7 +196,8 @@ export async function buildAndSendTx(
   contractId: string,
   method: string,
   args: xdr.ScVal[],
-  signTransaction: (xdr: string) => Promise<string>
+  signTransaction: (xdr: string) => Promise<string>,
+  onSubmitted?: (hash: string) => void
 ): Promise<TransactionResult> {
   const server = getSorobanServer();
 
@@ -183,7 +225,7 @@ export async function buildAndSendTx(
     try {
       prepared = await server.prepareTransaction(tx);
     } catch (simErr) {
-      console.error("[iPredict] Simulation/prepare failed:", simErr);
+      log.error("simulation/prepare failed", { method, err: simErr });
       const simMsg = simErr instanceof Error ? simErr.message : String(simErr);
       return {
         success: false,
@@ -191,16 +233,13 @@ export async function buildAndSendTx(
       };
     }
 
-    // 5. Read the prepared total fee (inclusion + resource) for the fee-bump cap.
-    const preparedFee = parseInt(prepared.fee, 10);
-
     // 6. Sign the prepared transaction (footprint + resource fee intact).
     const txXdr = prepared.toXDR();
     let signedXdr: string;
     try {
       signedXdr = await signTransaction(txXdr);
     } catch (signErr) {
-      console.error("[iPredict] Wallet signing failed:", signErr);
+      log.error("wallet signing failed", { method, err: signErr });
       const signMsg = signErr instanceof Error ? signErr.message : extractErrorMessage(signErr);
       return {
         success: false,
@@ -214,31 +253,22 @@ export async function buildAndSendTx(
       getNetworkPassphrase()
     );
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let txToSubmit: any = parsedTx;
+    let txToSubmit: Transaction | FeeBumpTransaction = parsedTx;
 
-    // Fee Sponsorship: wrap in FeeBumpTransaction — sponsor pays the resource fee,
-    // user pays nothing. The fee bump cap is set to 2× the simulated fee so the
-    // sponsor never overpays and the cap shown in explorers is realistic.
-    if (SPONSOR_SECRET_KEY && parsedTx instanceof Transaction) {
+    // Fee Sponsorship: ask the server to wrap this in a FeeBumpTransaction so
+    // the sponsor pays the resource fee and the user pays nothing. The sponsor
+    // secret key never reaches the browser — it is read and used only in
+    // `/api/fee-bump` (see that route for why). This call signs nothing new on
+    // the user's behalf; it only wraps the transaction the user already signed.
+    if (parsedTx instanceof Transaction) {
       try {
-        const sponsorKeypair = Keypair.fromSecret(SPONSOR_SECRET_KEY);
-        // Bump cap = 2× simulated fee (never more than 0.5 XLM on testnet)
-        const bumpCap = Math.min(
-          Math.ceil(preparedFee * 2),
-          5_000_000 // hard ceiling: 0.5 XLM — prevents runaway fees
-        ).toString();
-        const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
-          sponsorKeypair,
-          bumpCap,
-          parsedTx,
-          getNetworkPassphrase()
-        );
-        feeBumpTx.sign(sponsorKeypair);
-        txToSubmit = feeBumpTx;
-        console.log(`[iPredict] Fee bump applied — sponsor pays up to ${stroopsToXlm(parseInt(bumpCap))} XLM`);
+        const feeBumpXdr = await requestFeeBump(signedXdr, prepared.fee);
+        if (feeBumpXdr) {
+          txToSubmit = TransactionBuilder.fromXDR(feeBumpXdr, getNetworkPassphrase());
+          log.info("fee bump applied by sponsor", { method });
+        }
       } catch (bumpErr) {
-        console.warn("[iPredict] Fee bump failed, falling back to user-paid:", bumpErr);
+        log.warn("fee bump request failed, falling back to user-paid", { method, err: bumpErr });
       }
     }
 
@@ -246,8 +276,8 @@ export async function buildAndSendTx(
 
     // 7. Check immediate send status
     if (sendResponse.status === "ERROR") {
-      console.error("[iPredict] sendTransaction ERROR:", JSON.stringify(sendResponse, null, 2));
       const errorDetail = extractSendError(sendResponse);
+      log.error("transaction rejected", { method, hash: sendResponse.hash, detail: errorDetail });
       return {
         success: false,
         error: `Transaction rejected: ${errorDetail}`,
@@ -261,25 +291,21 @@ export async function buildAndSendTx(
       };
     }
 
-    // 8. Poll for confirmation
-    const txResponse = await pollTransaction(server, sendResponse.hash);
-
-    if (
-      txResponse.status === rpc.Api.GetTransactionStatus.SUCCESS
-    ) {
-      return { success: true, hash: sendResponse.hash };
+    // Record the accepted transaction before polling so callers can recover
+    // after a page reload.
+    try {
+      onSubmitted?.(sendResponse.hash);
+    } catch (callbackError) {
+      log.warn("could not record submitted transaction", {
+        hash: sendResponse.hash,
+        err: callbackError,
+      });
     }
 
-    // Transaction failed on-chain — extract reason
-    console.error("[iPredict] Transaction failed on-chain:", JSON.stringify(txResponse, null, 2));
-    const onChainError = extractOnChainError(txResponse);
-    return {
-      success: false,
-      hash: sendResponse.hash,
-      error: friendlyContractError(onChainError) ?? `Transaction failed: ${onChainError}`,
-    };
+    // 8. Poll for confirmation
+    return await resumeTransaction(sendResponse.hash);
   } catch (err) {
-    console.error("[iPredict] buildAndSendTx unexpected error:", err);
+    log.error("buildAndSendTx unexpected error", { method, err });
     throw classifyError(err);
   }
 }
@@ -396,16 +422,11 @@ function extractErrorMessage(err: unknown): string {
  */
 function extractSendError(response: rpc.Api.SendTransactionResponse): string {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const resp = response as any;
-    if (resp.errorResult) {
-      return `Error result: ${JSON.stringify(resp.errorResult)}`;
+    if (response.errorResult) {
+      return `Error result: ${JSON.stringify(response.errorResult)}`;
     }
-    if (resp.errorResultXdr) {
-      return `Error XDR: ${resp.errorResultXdr}`;
-    }
-    if (resp.diagnosticEventsXdr && resp.diagnosticEventsXdr.length > 0) {
-      return `Diagnostic events: ${resp.diagnosticEventsXdr.length} event(s)`;
+    if (response.diagnosticEvents && response.diagnosticEvents.length > 0) {
+      return `Diagnostic events: ${response.diagnosticEvents.length} event(s)`;
     }
   } catch {
     // ignore parse errors
@@ -418,14 +439,8 @@ function extractSendError(response: rpc.Api.SendTransactionResponse): string {
  */
 function extractOnChainError(response: rpc.Api.GetTransactionResponse): string {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const resp = response as any;
-    if (resp.resultXdr) {
-      const result = resp.resultXdr;
-      if (typeof result === "object" && result.result) {
-        return `On-chain error: ${JSON.stringify(result.result())}`;
-      }
-      return `Result XDR present — check Stellar explorer for details`;
+    if (response.status === rpc.Api.GetTransactionStatus.FAILED) {
+      return `On-chain error: ${JSON.stringify(response.resultXdr.result())}`;
     }
   } catch {
     // ignore parse errors

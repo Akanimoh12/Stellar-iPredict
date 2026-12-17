@@ -3,6 +3,7 @@ import {
   formatXLM,
   truncateAddress,
   isValidAmount,
+  parseStrictAmount,
   timeUntil,
   calculatePayout,
   calculateOdds,
@@ -120,6 +121,48 @@ describe("isValidAmount", () => {
 
   it("rejects empty string", () => {
     expect(isValidAmount("", 100)).toBe(false);
+  });
+
+  it("rejects exponent notation instead of treating it as a large amount", () => {
+    expect(isValidAmount("1e3", 100000)).toBe(false);
+  });
+
+  it("rejects a numeric prefix followed by trailing garbage", () => {
+    // parseFloat("12abc") is 12 — isValidAmount must not accept that
+    expect(isValidAmount("12abc", 100)).toBe(false);
+  });
+});
+
+// ── parseStrictAmount ─────────────────────────────────────────────────────────
+
+describe("parseStrictAmount", () => {
+  it("parses a plain integer", () => {
+    expect(parseStrictAmount("50")).toBe(50);
+  });
+
+  it("parses a decimal", () => {
+    expect(parseStrictAmount("12.34")).toBe(12.34);
+  });
+
+  it("trims surrounding whitespace", () => {
+    expect(parseStrictAmount("  7  ")).toBe(7);
+  });
+
+  it("rejects exponent notation", () => {
+    expect(parseStrictAmount("1e3")).toBeNaN();
+  });
+
+  it("rejects a numeric prefix with trailing garbage", () => {
+    expect(parseStrictAmount("12abc")).toBeNaN();
+  });
+
+  it("rejects a leading sign", () => {
+    expect(parseStrictAmount("-5")).toBeNaN();
+    expect(parseStrictAmount("+5")).toBeNaN();
+  });
+
+  it("rejects an empty string", () => {
+    expect(parseStrictAmount("")).toBeNaN();
   });
 });
 

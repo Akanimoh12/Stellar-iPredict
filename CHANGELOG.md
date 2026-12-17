@@ -17,12 +17,15 @@ No release has been tagged yet. Every package and contract crate declares
 
 ### Added
 
-- Frontend: `robots.txt` and `sitemap.xml` for search engines. (#856)
-- Frontend: web app manifest and PWA icons, so the app can be installed. (#857)
-- Frontend: typed message catalog in `frontend/src/i18n` for component copy;
-  English only for now, selected with `NEXT_PUBLIC_LOCALE`. (#858)
-- Frontend: numbers and dates are formatted with `Intl`, so large amounts now
-  show digit grouping (`1,000 XLM`). (#859)
+- Frontend: submitted bets are resumed after a reload, confirmed transaction
+  states link to Stellar Expert, and the RPC proxy rate-limits only on Vercel's
+  trusted client-IP header. (#815, #824, #825)
+
+### Changed
+
+- Frontend: Soroban transaction and RPC response handling uses SDK types rather
+  than unsafe `any` casts. (#812)
+
 - Frontend: RPC routing now follows the configured Stellar network, modal dialogs trap focus and support Escape dismissal, and icon controls expose accessible names. (#816, #817, #826, #827)
 - Frontend: betting side controls are exposed as an accessible radio group, odds
   bars provide a text alternative, and toast notifications are announced through

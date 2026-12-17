@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createRateLimiter } from "@/services/limiter";
+import { createRateLimiter, type RateLimitResult } from "@/services/limiter";
 
 /**
  * ── Soroban RPC Proxy ────────────────────────────────────────────────────────
@@ -22,6 +22,9 @@ export const runtime = "edge";
 
 /** Maximum JSON-RPC payload accepted by the proxy (issue #818). */
 const MAX_RPC_BODY_BYTES = 16 * 1024;
+
+/** Maximum entries in one JSON-RPC batch (issue #819). */
+const MAX_BATCH_SIZE = 20;
 
 // ── Config (server-side env — NOT exposed to the browser) ─────────────────────
 //
@@ -143,6 +146,15 @@ const RATE_WINDOW_MS = 10_000; // per 10s per IP  → ~6 req/s sustained per cli
 
 const limiter = createRateLimiter({ limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
 
+/**
+ * Vercel overwrites this header at its edge before forwarding a request to the
+ * function. Do not use `x-forwarded-for` or `x-real-ip`: callers can supply
+ * those headers themselves and bypass a per-IP limit.
+ */
+function trustedClientIp(req: NextRequest): string {
+  return req.headers.get("x-vercel-forwarded-for")?.trim() || "unknown";
+}
+
 // ── Origin check ──────────────────────────────────────────────────────────────
 
 function originAllowed(req: NextRequest): boolean {
@@ -175,29 +187,12 @@ export async function POST(req: NextRequest) {
   }
 
   // 2) Rate limit per IP.
-  const ip =
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    req.headers.get("x-real-ip") ||
-    "unknown";
+  const ip = trustedClientIp(req);
   const rate = limiter.check(ip, now);
-  if (!rate.allowed) {
-    return NextResponse.json(
-      { error: "Rate limit exceeded" },
-      {
-        status: 429,
-        headers: {
-          // Standard hints so clients back off instead of hammering us harder.
-          "retry-after": String(Math.ceil(rate.retryAfterMs / 1000)),
-          "x-ratelimit-limit": String(rate.limit),
-          "x-ratelimit-remaining": "0",
-          "x-ratelimit-reset": String(Math.ceil(rate.resetAt / 1000)),
-        },
-      }
-    );
-  }
+  if (!rate.allowed) return rateLimitedResponse(rate);
 
   // 3) Parse + validate the JSON-RPC body.
-  let payload: { method?: string; params?: unknown; id?: unknown; jsonrpc?: string };
+  let payload: RpcPayload | unknown[];
   try {
     const contentLength = req.headers.get("content-length");
     if (contentLength && Number(contentLength) > MAX_RPC_BODY_BYTES) {
@@ -211,14 +206,37 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  const method = typeof payload?.method === "string" ? payload.method : "";
-  if (!method || !isAllowedMethod(method)) {
+  if (Array.isArray(payload)) return handleBatch(payload, ip, now);
+
+  const method = methodOf(payload);
+  if (!isAllowedMethod(method)) {
     return NextResponse.json(
       { error: `Method not allowed: ${method || "(none)"}` },
       { status: 403 }
     );
   }
 
+  const { body, cached } = await executeRpc(payload, method, now);
+  return jsonRpcResponse(body, payload.id, cached);
+}
+
+interface RpcPayload {
+  method?: string;
+  params?: unknown;
+  id?: unknown;
+  jsonrpc?: string;
+}
+
+function methodOf(payload: RpcPayload | null): string {
+  return typeof payload?.method === "string" ? payload.method : "";
+}
+
+/** Run one validated request through the cache and the read/write split. */
+async function executeRpc(
+  payload: RpcPayload,
+  method: string,
+  now: number
+): Promise<{ body: string; cached: boolean }> {
   const bodyStr = JSON.stringify(payload);
 
   // 4) Cacheable reads: serve from cache / collapse in-flight duplicates.
@@ -226,15 +244,10 @@ export async function POST(req: NextRequest) {
     const key = cacheKey(method, payload.params);
 
     const hit = CACHE.get(key);
-    if (hit && hit.expiry > now) {
-      return jsonRpcResponse(hit.body, payload.id, true);
-    }
+    if (hit && hit.expiry > now) return { body: hit.body, cached: true };
 
     const inflight = INFLIGHT.get(key);
-    if (inflight) {
-      const body = await inflight;
-      return jsonRpcResponse(body, payload.id, true);
-    }
+    if (inflight) return { body: await inflight, cached: true };
 
     const fetchPromise = forwardToUpstream(bodyStr, publicRpc())
       .then((body) => {
@@ -245,15 +258,72 @@ export async function POST(req: NextRequest) {
       .finally(() => INFLIGHT.delete(key));
 
     INFLIGHT.set(key, fetchPromise);
-    const body = await fetchPromise;
-    return jsonRpcResponse(body, payload.id, false);
+    return { body: await fetchPromise, cached: false };
   }
 
   // 5) Uncached: reads (getEvents) → public; writes + tx-status polls → private.
   //    Writes are the only thing we spend private-RPC credits on.
   const upstream = WRITE_METHODS.has(method) ? privateRpc() : publicRpc();
-  const body = await forwardToUpstream(bodyStr, upstream);
-  return jsonRpcResponse(body, payload.id, false);
+  return { body: await forwardToUpstream(bodyStr, upstream), cached: false };
+}
+
+// ── Batch requests (JSON-RPC 2.0 §6, issue #819) ──────────────────────────────
+
+/**
+ * Entries run independently through the same allowlist, cache and routing as
+ * single requests, so one bad entry yields one error instead of failing the
+ * batch. Every entry spends rate-limit budget — batching is not a bypass.
+ */
+async function handleBatch(entries: unknown[], ip: string, now: number): Promise<NextResponse> {
+  if (entries.length === 0 || entries.length > MAX_BATCH_SIZE) {
+    return NextResponse.json(
+      rpcError(null, -32600, `Batch must contain 1 to ${MAX_BATCH_SIZE} requests`),
+      { status: 400 }
+    );
+  }
+
+  // The first entry was already paid for by the per-request check in POST.
+  for (let i = 1; i < entries.length; i++) {
+    const rate = limiter.check(ip, now);
+    if (!rate.allowed) return rateLimitedResponse(rate);
+  }
+
+  const results = await Promise.all(entries.map((entry) => runBatchEntry(entry, now)));
+  const responses = results.filter((result) => result !== null);
+
+  const headers = { "cache-control": "no-store" };
+  // A batch made only of notifications gets no response body.
+  if (responses.length === 0) return new NextResponse(null, { status: 204, headers });
+  return NextResponse.json(responses, { headers });
+}
+
+/** Resolve one batch entry to its response object, or null for a notification. */
+async function runBatchEntry(entry: unknown, now: number): Promise<object | null> {
+  if (typeof entry !== "object" || entry === null || !methodOf(entry)) {
+    return rpcError((entry as RpcPayload | null)?.id, -32600, "Invalid Request");
+  }
+
+  const payload = entry as RpcPayload;
+  const method = methodOf(payload);
+  let response: object;
+  if (!isAllowedMethod(method)) {
+    response = rpcError(payload.id, -32601, `Method not allowed: ${method}`);
+  } else {
+    try {
+      const { body } = await executeRpc(payload, method, now);
+      const parsed: unknown = JSON.parse(body);
+      if (typeof parsed !== "object" || parsed === null) throw new Error("Invalid upstream body");
+      response = { ...parsed, id: payload.id ?? null };
+    } catch {
+      // Network failure or a non-JSON error page; don't leak upstream details.
+      response = rpcError(payload.id, -32603, "Upstream RPC error");
+    }
+  }
+  return "id" in payload ? response : null;
+}
+
+function rpcError(id: unknown, code: number, message: string): object {
+  return { jsonrpc: "2.0", id: id ?? null, error: { code, message } };
 }
 
 class RequestBodyTooLargeError extends Error {}
@@ -290,6 +360,22 @@ async function readBodyWithLimit(req: Request): Promise<string> {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+
+function rateLimitedResponse(rate: RateLimitResult): NextResponse {
+  return NextResponse.json(
+    { error: "Rate limit exceeded" },
+    {
+      status: 429,
+      headers: {
+        // Standard hints so clients back off instead of hammering us harder.
+        "retry-after": String(Math.ceil(rate.retryAfterMs / 1000)),
+        "x-ratelimit-limit": String(rate.limit),
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": String(Math.ceil(rate.resetAt / 1000)),
+      },
+    }
+  );
+}
 
 async function forwardToUpstream(bodyStr: string, upstream: string): Promise<string> {
   const res = await fetch(upstream, {

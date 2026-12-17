@@ -20,7 +20,7 @@ function makeReq(body: unknown, origin?: string): NextRequest {
     headers: {
       "content-type": "application/json",
       ...(origin ? { origin } : {}),
-      "x-forwarded-for": `10.0.0.${Math.floor(Math.random() * 250) + 1}`,
+      "x-vercel-forwarded-for": `10.0.0.${Math.floor(Math.random() * 250) + 1}`,
     },
     body: JSON.stringify(body),
   });
@@ -51,7 +51,7 @@ describe("RPC proxy — security", () => {
         "content-type": "application/json",
         "content-length": "20000",
         origin: ALLOWED,
-        "x-forwarded-for": "10.2.2.2",
+        "x-vercel-forwarded-for": "10.2.2.2",
       },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLatestLedger", params: "x" }),
     });
@@ -92,7 +92,7 @@ describe("RPC proxy — security", () => {
   it("rejects invalid JSON body", async () => {
     const req = new NextRequest("https://ipredict-stellar.vercel.app/api/rpc", {
       method: "POST",
-      headers: { "content-type": "application/json", origin: ALLOWED, "x-forwarded-for": "10.1.1.1" },
+      headers: { "content-type": "application/json", origin: ALLOWED, "x-vercel-forwarded-for": "10.1.1.1" },
       body: "{not json",
     });
     const res = await POST(req);
@@ -136,7 +136,7 @@ describe("RPC proxy — rate limiting", () => {
       headers: {
         "content-type": "application/json",
         origin: ALLOWED,
-        "x-forwarded-for": ip,
+        "x-vercel-forwarded-for": ip,
       },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLatestLedger" }),
     });
@@ -160,6 +160,37 @@ describe("RPC proxy — rate limiting", () => {
     // Budgets are per-IP: another client is unaffected.
     expect((await POST(makeReqFromIp("203.0.113.78"))).status).toBe(200);
   });
+
+  it("does not trust a caller-supplied x-forwarded-for value", async () => {
+    mockUpstream({ sequence: 1 });
+    const trustedIp = "203.0.113.90";
+
+    for (let i = 0; i < 60; i++) {
+      const req = new NextRequest("https://ipredict-stellar.vercel.app/api/rpc", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: ALLOWED,
+          "x-vercel-forwarded-for": trustedIp,
+          "x-forwarded-for": `198.51.100.${i}`,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: i, method: "getLatestLedger" }),
+      });
+      expect((await POST(req)).status).toBe(200);
+    }
+
+    const blocked = new NextRequest("https://ipredict-stellar.vercel.app/api/rpc", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: ALLOWED,
+        "x-vercel-forwarded-for": trustedIp,
+        "x-forwarded-for": "198.51.100.255",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 61, method: "getLatestLedger" }),
+    });
+    expect((await POST(blocked)).status).toBe(429);
+  });
 });
 
 describe("RPC proxy — read/write routing", () => {
@@ -179,5 +210,115 @@ describe("RPC proxy — read/write routing", () => {
       "https://private.example/rpc",
       expect.anything()
     );
+  });
+});
+
+describe("RPC proxy — batch requests", () => {
+  const call = (id: unknown, method: string, params?: unknown) => ({ jsonrpc: "2.0", id, method, params });
+
+  function makeBatch(entries: unknown[], ip: string): NextRequest {
+    return new NextRequest("https://ipredict-stellar.vercel.app/api/rpc", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: ALLOWED, "x-vercel-forwarded-for": ip },
+      body: JSON.stringify(entries),
+    });
+  }
+
+  it("routes each entry to the right upstream and keeps ids and order", async () => {
+    const fetchMock = mockUpstream({ ok: true });
+    const res = await POST(
+      makeBatch([call("a", "getLedgerEntries", ["route"]), call(7, "sendTransaction", { tx: "B" })], "198.18.0.1")
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([
+      { jsonrpc: "2.0", id: "a", result: { ok: true } },
+      { jsonrpc: "2.0", id: 7, result: { ok: true } },
+    ]);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "https://public.example/rpc",
+      "https://private.example/rpc",
+    ]);
+  });
+
+  it("collapses identical reads inside one batch", async () => {
+    const fetchMock = mockUpstream({ n: 1 });
+    const res = await POST(
+      makeBatch([call(1, "getLedgerEntries", ["same"]), call(2, "getLedgerEntries", ["same"])], "198.18.0.2")
+    );
+
+    expect((await res.json()).map((r: { id: number }) => r.id)).toEqual([1, 2]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports bad entries individually without failing or forwarding them", async () => {
+    const fetchMock = mockUpstream({ ok: true });
+    const res = await POST(
+      makeBatch([call(1, "dangerousAdminMethod"), null, 5, call(2, "getTransaction", { hash: "x" })], "198.18.0.3")
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([
+      { jsonrpc: "2.0", id: 1, error: { code: -32601, message: "Method not allowed: dangerousAdminMethod" } },
+      { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } },
+      { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } },
+      { jsonrpc: "2.0", id: 2, result: { ok: true } },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("isolates an upstream failure to its own entry", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockRejectedValueOnce(new Error("connect ECONNREFUSED private.example"))
+        .mockResolvedValueOnce({ text: async () => "<html>502</html>" })
+        .mockResolvedValueOnce({ text: async () => JSON.stringify({ jsonrpc: "2.0", id: 0, result: "ok" }) })
+    );
+    const res = await POST(
+      makeBatch([1, 2, 3].map((id) => call(id, "getTransaction", { hash: String(id) })), "198.18.0.4")
+    );
+
+    const error = { code: -32603, message: "Upstream RPC error" };
+    expect(await res.json()).toEqual([
+      { jsonrpc: "2.0", id: 1, error },
+      { jsonrpc: "2.0", id: 2, error },
+      { jsonrpc: "2.0", id: 3, result: "ok" },
+    ]);
+  });
+
+  it("does not answer notifications", async () => {
+    mockUpstream({ ok: true });
+    const notification = { jsonrpc: "2.0", method: "getTransaction" };
+
+    const mixed = await POST(makeBatch([notification, call(1, "getTransaction")], "198.18.0.5"));
+    expect(await mixed.json()).toHaveLength(1);
+
+    expect((await POST(makeBatch([notification], "198.18.0.5"))).status).toBe(204);
+  });
+
+  it("rejects empty and oversized batches without calling upstream", async () => {
+    const fetchMock = mockUpstream({});
+    const oversized = Array.from({ length: 21 }, (_, i) => call(i, "getLatestLedger"));
+    for (const entries of [[], oversized]) {
+      const res = await POST(makeBatch(entries, "198.18.0.6"));
+      expect(res.status).toBe(400);
+      expect((await res.json()).error.code).toBe(-32600);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("charges every entry against the per-IP budget", async () => {
+    const fetchMock = mockUpstream({ ok: true });
+    const batch = Array.from({ length: 20 }, (_, i) => call(i, "getTransaction", { hash: String(i) }));
+
+    for (let i = 0; i < 3; i++) {
+      expect((await POST(makeBatch(batch, "198.18.0.7"))).status).toBe(200);
+    }
+    const blocked = await POST(makeBatch(batch, "198.18.0.7"));
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(fetchMock).toHaveBeenCalledTimes(60);
   });
 });

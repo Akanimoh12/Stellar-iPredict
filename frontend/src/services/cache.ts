@@ -1,3 +1,7 @@
+import { createLogger } from "@/utils/logger";
+
+const log = createLogger("cache");
+
 export const CACHE_VERSION = 1;
 export const CACHE_PREFIX = `ip_v${CACHE_VERSION}_`;
 export const LEGACY_PREFIX = "ip_";
@@ -77,11 +81,11 @@ function markDegraded(reason: string, err: unknown): void {
   degradedSince = Date.now();
   degradedReason = reason;
   if (first) {
-    console.warn(
-      `[iPredict][cache] persistent tier unavailable (${reason}) — falling back ` +
+    log.warn(
+      `persistent tier unavailable (${reason}) — falling back ` +
         `to the in-memory cache and to the network on a miss. Cached data will ` +
         `not survive a reload until storage recovers.`,
-      err
+      { err }
     );
   }
 }
@@ -90,7 +94,7 @@ function markRecovered(): void {
   if (!degraded) return;
   degraded = false;
   degradedReason = null;
-  console.info("[iPredict][cache] persistent tier recovered");
+  log.info("persistent tier recovered");
 }
 
 /**
@@ -307,10 +311,7 @@ export async function getOrSet<T>(
     .catch((err: unknown) => {
       const stale = peek<T>(key);
       if (stale) {
-        console.warn(
-          `[iPredict][cache] loader failed for "${key}" — serving stale value`,
-          err
-        );
+        log.warn("loader failed — serving stale value", { key, err });
         return stale.data;
       }
       throw err;

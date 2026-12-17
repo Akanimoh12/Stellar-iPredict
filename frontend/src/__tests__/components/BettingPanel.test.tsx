@@ -290,7 +290,10 @@ describe("BettingPanel confirmation step (#852)", () => {
     fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "10" } });
     fireEvent.click(screen.getByRole("button", { name: "Place Bet" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm & sign" }));
-    expect(mockSubmit).toHaveBeenCalledWith(mockMarket.id, true, 10);
+    // The raw decimal text is submitted, not a parsed float — it keeps the
+    // on-chain stroop conversion exact (#808) instead of round-tripping
+    // through a float that may have already lost precision.
+    expect(mockSubmit).toHaveBeenCalledWith(mockMarket.id, true, "10");
   });
 
   it("cancel returns to the form without submitting", () => {

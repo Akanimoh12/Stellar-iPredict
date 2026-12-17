@@ -132,7 +132,7 @@ export function useMarkets(
       mountedRef.current = false;
       requestControllerRef.current?.abort();
     };
-  }, [fetchMarkets]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fetchMarkets]);
 
   // Filter and sort changes are local operations, but refreshing through the
   // RPC-backed market service is debounced and the previous refresh is aborted.

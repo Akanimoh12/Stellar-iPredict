@@ -964,20 +964,26 @@ fn test_create_multiple_markets() {
     assert_eq!(t.client.get_market(&id2).category, Category::Sports);
 }
 
-// ── 41. Empty-side resolution: pool goes to AccumulatedFees, admin can withdraw ─
+// ── 41. One-sided markets cannot resolve, regardless of outcome ───────────────
 
 #[test]
-#[should_panic(expected = "Error(Contract, #30)")] // InsufficientLiquidity
-fn test_reject_resolve_one_sided_market() {
+fn test_reject_resolve_one_sided_markets_for_both_sides_and_outcomes() {
     let t = setup();
-    let id = create_test_market(&t);
-    let alice = Address::generate(&t.env);
-    fund_user(&t, &alice, 200_0000000);
-
-    // Only YES bets — the NO side is empty, so the market cannot resolve
-    t.client.place_bet(&alice, &id, &true, &100_0000000_i128);
+    let scenarios = [(true, true), (true, false), (false, true), (false, false)];
+    let mut markets = Vec::new(&t.env);
+    for (picked_yes, _) in scenarios {
+        let id = create_test_market(&t);
+        let bettor = Address::generate(&t.env);
+        fund_user(&t, &bettor, 200_0000000);
+        t.client.place_bet(&bettor, &id, &picked_yes, &100_0000000_i128);
+        markets.push_back(id);
+    }
     advance_time(&t.env, 3601);
-    t.client.resolve_market(&t.admin, &id, &false);
+
+    for (index, (_, outcome)) in scenarios.iter().enumerate() {
+        let result = t.client.try_resolve_market(&t.admin, &markets.get(index as u32).unwrap(), outcome);
+        assert!(matches!(result, Err(Ok(MarketError::InsufficientLiquidity))));
+    }
 }
 
 // ── 42. Cancel accumulates fees on multiple bets correctly ────────────────────
@@ -1550,6 +1556,36 @@ fn test_reject_finalize_without_submission() {
 }
 
 // ── 64. Council upholds the submission — bond math + conservation ────────────
+
+#[test]
+fn test_council_member_cannot_repeat_same_side_vote() {
+    let t = setup();
+    let m = expired_market_with_bets(&t);
+    let submitter = funded_user(&t, SUB_BOND);
+    let challenger = funded_user(&t, DIS_BOND);
+
+    t.client.submit_outcome(&submitter, &m.id, &true, &SUB_BOND);
+    t.client.challenge(&challenger, &m.id, &DIS_BOND);
+    t.client.vote_on_challenge(&t.admin, &m.id, &true);
+
+    assert!(t.client.try_vote_on_challenge(&t.admin, &m.id, &true).is_err());
+    assert_eq!(t.client.get_council_vote_count(&m.id), 1);
+}
+
+#[test]
+fn test_council_member_cannot_flip_vote() {
+    let t = setup();
+    let m = expired_market_with_bets(&t);
+    let submitter = funded_user(&t, SUB_BOND);
+    let challenger = funded_user(&t, DIS_BOND);
+
+    t.client.submit_outcome(&submitter, &m.id, &true, &SUB_BOND);
+    t.client.challenge(&challenger, &m.id, &DIS_BOND);
+    t.client.vote_on_challenge(&t.admin, &m.id, &true);
+
+    assert!(t.client.try_vote_on_challenge(&t.admin, &m.id, &false).is_err());
+    assert_eq!(t.client.get_council_vote_count(&m.id), 1);
+}
 
 #[test]
 fn test_council_upholds_submission_bond_math() {
@@ -2470,4 +2506,163 @@ fn test_rate_limiter_window_ahead_of_now_does_not_trap() {
             .unwrap()
     });
     assert_eq!(window, (future_ws, 1));
+}
+// ── #805: bets reach the leaderboard exactly once ─────────────────────────────
+// `place_bet` deliberately does not call `record_bet` (a no-op kept for ABI
+// compatibility): a bet is counted when it settles, by the single `reward` call
+// made from `claim`. These tests pin that contract boundary.
+
+/// `[total, won, lost]` bets as the leaderboard reports them.
+fn bet_stats(t: &TestSetup, user: &Address) -> [u32; 3] {
+    let s = t.leaderboard_client.get_stats(user);
+    [s.total_bets, s.won_bets, s.lost_bets]
+}
+
+/// Events the leaderboard emitted during the most recent top-level call.
+fn leaderboard_event_count(t: &TestSetup) -> usize {
+    t.env
+        .events()
+        .all()
+        .filter_by_contract(&t.leaderboard_id)
+        .events()
+        .len()
+}
+
+/// Alice on YES and Bob on NO with equal stakes; the caller resolves the market.
+fn market_with_two_bets(t: &TestSetup, alice: &Address, bob: &Address) -> u64 {
+    let id = create_test_market(t);
+    for (user, side) in [(alice, true), (bob, false)] {
+        fund_user(t, user, 100_0000000);
+        t.client.place_bet(user, &id, &side, &100_0000000_i128);
+        assert_eq!(
+            leaderboard_event_count(t),
+            0,
+            "placing a bet must not touch the leaderboard"
+        );
+    }
+    id
+}
+
+#[test]
+fn test_leaderboard_counts_each_bet_once_on_settlement() {
+    let t = setup();
+    let (alice, bob) = (Address::generate(&t.env), Address::generate(&t.env));
+    let id = market_with_two_bets(&t, &alice, &bob);
+    assert_eq!(bet_stats(&t, &alice), [0, 0, 0]);
+    assert_eq!(bet_stats(&t, &bob), [0, 0, 0]);
+
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+
+    t.client.claim(&alice, &id);
+    assert_eq!(leaderboard_event_count(&t), 1);
+    assert_eq!(bet_stats(&t, &alice), [1, 1, 0]);
+    assert_eq!(
+        bet_stats(&t, &bob),
+        [0, 0, 0],
+        "another user's claim must not count"
+    );
+
+    t.client.claim(&bob, &id);
+    assert_eq!(leaderboard_event_count(&t), 1);
+    assert_eq!(bet_stats(&t, &bob), [1, 0, 1]);
+}
+
+#[test]
+fn test_leaderboard_ignores_rejected_repeat_claim() {
+    let t = setup();
+    let (alice, bob) = (Address::generate(&t.env), Address::generate(&t.env));
+    let id = market_with_two_bets(&t, &alice, &bob);
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+    t.client.claim(&alice, &id);
+    let before = t.leaderboard_client.get_stats(&alice);
+
+    assert_eq!(
+        t.client.try_claim(&alice, &id),
+        Err(Ok(MarketError::AlreadyClaimed))
+    );
+    assert_eq!(t.leaderboard_client.get_stats(&alice), before);
+}
+
+#[test]
+fn test_leaderboard_counts_increased_position_as_one_bet() {
+    let t = setup();
+    let (alice, bob) = (Address::generate(&t.env), Address::generate(&t.env));
+    let id = market_with_two_bets(&t, &alice, &bob);
+    fund_user(&t, &alice, 100_0000000);
+    t.client.place_bet(&alice, &id, &true, &100_0000000_i128);
+
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+    t.client.claim(&alice, &id);
+    assert_eq!(bet_stats(&t, &alice), [1, 1, 0]);
+}
+
+#[test]
+fn test_leaderboard_counts_bets_per_market() {
+    let t = setup();
+    let (alice, bob) = (Address::generate(&t.env), Address::generate(&t.env));
+    let first = market_with_two_bets(&t, &alice, &bob);
+    let second = market_with_two_bets(&t, &alice, &bob);
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &first, &true);
+    t.client.resolve_market(&t.admin, &second, &false);
+
+    t.client.claim(&alice, &first);
+    assert_eq!(bet_stats(&t, &alice), [1, 1, 0]);
+    t.client.claim(&alice, &second);
+    assert_eq!(bet_stats(&t, &alice), [2, 1, 1]);
+}
+
+#[test]
+fn test_leaderboard_record_bet_from_market_does_not_double_count() {
+    let t = setup();
+    let (alice, bob) = (Address::generate(&t.env), Address::generate(&t.env));
+    let id = market_with_two_bets(&t, &alice, &bob);
+
+    // A legacy caller still invoking record_bet must not add to the settled count.
+    t.leaderboard_client.record_bet(&t.market_id, &alice);
+    assert_eq!(bet_stats(&t, &alice), [0, 0, 0]);
+
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+    t.client.claim(&alice, &id);
+    assert_eq!(bet_stats(&t, &alice), [1, 1, 0]);
+}
+
+// ── #804: a capped referrer's fee stays with the platform ─────────────────────
+
+#[test]
+fn test_capped_referral_fee_accrues_to_platform() {
+    let t = setup();
+    let id = create_test_market(&t);
+    let (user, referrer) = (Address::generate(&t.env), Address::generate(&t.env));
+    fund_user(&t, &user, 400_0000000);
+    t.referral_client.register_referral(
+        &user,
+        &String::from_str(&t.env, "Bettor"),
+        &Some(referrer.clone()),
+    );
+    // Room for exactly one 0.5 XLM referral fee.
+    t.referral_client.set_earnings_cap(&t.admin, &5_000_000);
+    let bet = || t.client.place_bet(&user, &id, &true, &100_0000000_i128);
+
+    bet();
+    assert_eq!(t.client.get_accumulated_fees(), 15_000_000);
+
+    // Capped: the platform books the full 2%. The second capped bet takes the
+    // cached "no referrer" path in place_bet.
+    bet();
+    assert_eq!(t.client.get_accumulated_fees(), 35_000_000);
+    bet();
+    assert_eq!(t.client.get_accumulated_fees(), 55_000_000);
+    assert_eq!(t.xlm.balance(&referrer), 5_000_000);
+
+    // Raising the cap resumes payouts despite that cached value.
+    t.referral_client.set_earnings_cap(&t.admin, &10_000_000);
+    bet();
+    assert_eq!(t.client.get_accumulated_fees(), 70_000_000);
+    assert_eq!(t.xlm.balance(&referrer), 10_000_000);
+    assert_eq!(t.xlm.balance(&t.referral_id), 0);
 }

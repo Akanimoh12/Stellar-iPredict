@@ -18,6 +18,9 @@ import { AppErrorType } from "@/types";
 import type { AppError } from "@/types";
 import { setSimulationSource } from "@/services/soroban";
 import { NETWORK } from "@/config/network";
+import { createLogger } from "@/utils/logger";
+
+const log = createLogger("wallet");
 
 // ── localStorage keys ─────────────────────────────────────────────────────────
 
@@ -381,7 +384,7 @@ function readSavedWalletType(): WalletType | null {
     if (isWalletType(type) && publicKey) return type;
     if (type !== null || publicKey !== null) clearSavedWallet();
   } catch (err) {
-    console.warn("[iPredict][wallet] unable to read saved wallet", err);
+    log.warn("unable to read saved wallet", { err });
   }
   return null;
 }
@@ -391,7 +394,7 @@ function persistSavedWallet(type: WalletType, publicKey: string): void {
     window.localStorage.setItem(WALLET_TYPE_KEY, type);
     window.localStorage.setItem(WALLET_PUBKEY_KEY, publicKey);
   } catch (err) {
-    console.warn("[iPredict][wallet] unable to remember wallet selection", err);
+    log.warn("unable to remember wallet selection", { err });
   }
 }
 
@@ -399,7 +402,7 @@ function persistSavedPublicKey(publicKey: string): void {
   try {
     window.localStorage.setItem(WALLET_PUBKEY_KEY, publicKey);
   } catch (err) {
-    console.warn("[iPredict][wallet] unable to remember wallet account", err);
+    log.warn("unable to remember wallet account", { err });
   }
 }
 
@@ -409,6 +412,6 @@ function clearSavedWallet(): void {
     window.localStorage.removeItem(WALLET_TYPE_KEY);
     window.localStorage.removeItem(WALLET_PUBKEY_KEY);
   } catch (err) {
-    console.warn("[iPredict][wallet] unable to clear remembered wallet", err);
+    log.warn("unable to clear remembered wallet", { err });
   }
 }

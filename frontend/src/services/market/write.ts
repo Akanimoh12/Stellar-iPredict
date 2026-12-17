@@ -46,8 +46,9 @@ export async function placeBet(
   publicKey: string,
   marketId: number,
   isYes: boolean,
-  amount: number,
-  signTransaction: (txXdr: string) => Promise<string>
+  amount: number | string,
+  signTransaction: (txXdr: string) => Promise<string>,
+  onSubmitted?: (hash: string) => void
 ): Promise<TransactionResult> {
   const result = await buildAndSendTx(
     publicKey,
@@ -59,7 +60,8 @@ export async function placeBet(
       boolVal(isYes),
       i128Val(xlmToStroops(amount)),
     ],
-    signTransaction
+    signTransaction,
+    onSubmitted
   );
 
   if (result.success) {

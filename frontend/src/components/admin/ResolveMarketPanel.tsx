@@ -6,6 +6,7 @@ import { useToast } from "@/hooks/useToast";
 import { getMarkets, resolveMarket, cancelMarket } from "@/services/market";
 import type { Market } from "@/types";
 import type { TxStage } from "@/hooks/useClaim";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import Spinner from "@/components/ui/Spinner";
 import TxProgress from "@/components/ui/TxProgress";
 import EmptyState from "@/components/ui/EmptyState";
@@ -24,6 +25,7 @@ export default function ResolveMarketPanel() {
   const [txState, setTxState] = useState<Record<number, { stage: TxStage; error?: string }>>({});
   const lockedIdsRef = React.useRef<Set<number>>(new Set());
   const [lockedIds, setLockedIds] = useState<Set<number>>(new Set());
+  const [pendingCancel, setPendingCancel] = useState<Market | null>(null);
 
   const fetchMarkets = useCallback(async () => {
     setLoading(true);
@@ -260,7 +262,7 @@ export default function ResolveMarketPanel() {
                       {t.common.no}
                     </button>
                     <button
-                      onClick={() => handleCancel(market.id)}
+                      onClick={() => setPendingCancel(market)}
                       className="px-3 py-2 rounded-lg bg-surface-hover border border-surface-border text-slate-400 text-sm font-medium hover:text-white transition-colors"
                     >
                       {t.common.cancel}
@@ -275,6 +277,20 @@ export default function ResolveMarketPanel() {
             );
           })}
         </div>
+      )}
+
+      {pendingCancel && (
+        <ConfirmDialog
+          title="Cancel market?"
+          message={<>&ldquo;{pendingCancel.question}&rdquo; will be cancelled and bettors can claim refunds. This cannot be undone.</>}
+          confirmLabel="Cancel market"
+          cancelLabel="Keep market"
+          onConfirm={() => {
+            setPendingCancel(null);
+            handleCancel(pendingCancel.id);
+          }}
+          onCancel={() => setPendingCancel(null)}
+        />
       )}
     </div>
   );

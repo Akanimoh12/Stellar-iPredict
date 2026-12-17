@@ -3,6 +3,7 @@ import {
   Horizon,
   TransactionBuilder,
   Transaction,
+  FeeBumpTransaction,
   Contract,
   Networks,
   xdr,
@@ -136,6 +137,22 @@ async function pollTransaction(
   );
 }
 
+/** Continue checking a transaction that was already accepted by the RPC. */
+export async function resumeTransaction(hash: string): Promise<TransactionResult> {
+  const response = await pollTransaction(getSorobanServer(), hash);
+
+  if (response.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+    return { success: true, hash };
+  }
+
+  const onChainError = extractOnChainError(response);
+  return {
+    success: false,
+    hash,
+    error: friendlyContractError(onChainError) ?? `Transaction failed: ${onChainError}`,
+  };
+}
+
 /**
  * Ask the server-side `/api/fee-bump` route to wrap an already-signed
  * transaction in a sponsor-paid fee bump. Returns the signed fee-bump XDR, or
@@ -176,7 +193,8 @@ export async function buildAndSendTx(
   contractId: string,
   method: string,
   args: xdr.ScVal[],
-  signTransaction: (xdr: string) => Promise<string>
+  signTransaction: (xdr: string) => Promise<string>,
+  onSubmitted?: (hash: string) => void
 ): Promise<TransactionResult> {
   const server = getSorobanServer();
 
@@ -232,8 +250,7 @@ export async function buildAndSendTx(
       getNetworkPassphrase()
     );
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let txToSubmit: any = parsedTx;
+    let txToSubmit: Transaction | FeeBumpTransaction = parsedTx;
 
     // Fee Sponsorship: ask the server to wrap this in a FeeBumpTransaction so
     // the sponsor pays the resource fee and the user pays nothing. The sponsor
@@ -271,23 +288,16 @@ export async function buildAndSendTx(
       };
     }
 
-    // 8. Poll for confirmation
-    const txResponse = await pollTransaction(server, sendResponse.hash);
-
-    if (
-      txResponse.status === rpc.Api.GetTransactionStatus.SUCCESS
-    ) {
-      return { success: true, hash: sendResponse.hash };
+    // Record the accepted transaction before polling so callers can recover
+    // after a page reload.
+    try {
+      onSubmitted?.(sendResponse.hash);
+    } catch (callbackError) {
+      console.warn("[iPredict] Could not record submitted transaction:", callbackError);
     }
 
-    // Transaction failed on-chain — extract reason
-    console.error("[iPredict] Transaction failed on-chain:", JSON.stringify(txResponse, null, 2));
-    const onChainError = extractOnChainError(txResponse);
-    return {
-      success: false,
-      hash: sendResponse.hash,
-      error: friendlyContractError(onChainError) ?? `Transaction failed: ${onChainError}`,
-    };
+    // 8. Poll for confirmation
+    return await resumeTransaction(sendResponse.hash);
   } catch (err) {
     console.error("[iPredict] buildAndSendTx unexpected error:", err);
     throw classifyError(err);
@@ -406,16 +416,11 @@ function extractErrorMessage(err: unknown): string {
  */
 function extractSendError(response: rpc.Api.SendTransactionResponse): string {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const resp = response as any;
-    if (resp.errorResult) {
-      return `Error result: ${JSON.stringify(resp.errorResult)}`;
+    if (response.errorResult) {
+      return `Error result: ${JSON.stringify(response.errorResult)}`;
     }
-    if (resp.errorResultXdr) {
-      return `Error XDR: ${resp.errorResultXdr}`;
-    }
-    if (resp.diagnosticEventsXdr && resp.diagnosticEventsXdr.length > 0) {
-      return `Diagnostic events: ${resp.diagnosticEventsXdr.length} event(s)`;
+    if (response.diagnosticEvents && response.diagnosticEvents.length > 0) {
+      return `Diagnostic events: ${response.diagnosticEvents.length} event(s)`;
     }
   } catch {
     // ignore parse errors
@@ -428,14 +433,8 @@ function extractSendError(response: rpc.Api.SendTransactionResponse): string {
  */
 function extractOnChainError(response: rpc.Api.GetTransactionResponse): string {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const resp = response as any;
-    if (resp.resultXdr) {
-      const result = resp.resultXdr;
-      if (typeof result === "object" && result.result) {
-        return `On-chain error: ${JSON.stringify(result.result())}`;
-      }
-      return `Result XDR present — check Stellar explorer for details`;
+    if (response.status === rpc.Api.GetTransactionStatus.FAILED) {
+      return `On-chain error: ${JSON.stringify(response.resultXdr.result())}`;
     }
   } catch {
     // ignore parse errors

@@ -143,6 +143,15 @@ const RATE_WINDOW_MS = 10_000; // per 10s per IP  → ~6 req/s sustained per cli
 
 const limiter = createRateLimiter({ limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
 
+/**
+ * Vercel overwrites this header at its edge before forwarding a request to the
+ * function. Do not use `x-forwarded-for` or `x-real-ip`: callers can supply
+ * those headers themselves and bypass a per-IP limit.
+ */
+function trustedClientIp(req: NextRequest): string {
+  return req.headers.get("x-vercel-forwarded-for")?.trim() || "unknown";
+}
+
 // ── Origin check ──────────────────────────────────────────────────────────────
 
 function originAllowed(req: NextRequest): boolean {
@@ -175,10 +184,7 @@ export async function POST(req: NextRequest) {
   }
 
   // 2) Rate limit per IP.
-  const ip =
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    req.headers.get("x-real-ip") ||
-    "unknown";
+  const ip = trustedClientIp(req);
   const rate = limiter.check(ip, now);
   if (!rate.allowed) {
     return NextResponse.json(

@@ -10,6 +10,10 @@ const WELCOME_BONUS_TOKENS: i128 = 1_0000000;
 const REFERRAL_BET_POINTS: u64 = 3;
 /// Default lifetime XLM a single referrer can earn (#804): 1,000 XLM in stroops.
 const DEFAULT_EARNINGS_CAP: i128 = 1_000 * 10_000_000;
+/// Display names are leaderboard labels: 1..=32 characters (#1151).
+const MAX_DISPLAY_NAME_LEN: u32 = 32;
+/// Default referrals-per-referrer cap (#1150). Zero disables the guard.
+const DEFAULT_REFERRAL_LIMIT: u32 = 0;
 
 #[contracterror]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -23,6 +27,9 @@ pub enum ReferralError {
     NotAdmin           = 6,
     NoPendingAdmin     = 7,
     InvalidCap         = 8,
+    InvalidName        = 9,  // display name empty or over MAX_DISPLAY_NAME_LEN (#1151)
+    ReferralLimitReached = 10, // referrer already at the configured max (#1150)
+    NotRegistered      = 11, // set_display_name for a user without a profile (#1151)
     NotRegistered      = 9,  // #1152: admin clear on a user with no profile
 }
 
@@ -49,6 +56,7 @@ pub enum DataKey {
     LeaderboardContract,
     XlmSacContract,
     EarningsCap,
+    ReferralLimit, // u32: max referrals per referrer; 0 = unlimited (#1150)
 }
 
 // Lever A: packed registrant profile — one storage slot instead of three.
@@ -67,6 +75,11 @@ pub struct ReferralRegisteredEvent {
     pub referrer: Option<Address>,
 }
 
+#[contractevent(topics = ["referral", "display_name_set"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DisplayNameSetEvent {
+    pub user: Address,
+    pub display_name: String,
 #[contractevent(topics = ["referral", "display_name_cleared"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DisplayNameClearedEvent {
@@ -135,6 +148,35 @@ impl ReferralRegistryContract {
         Ok(())
     }
 
+    /// Configure the maximum referrals one referrer may accumulate (#1150).
+    /// Zero (the default) disables the guard entirely.
+    pub fn set_referral_limit(env: Env, admin: Address, limit: u32) -> Result<(), ReferralError> {
+        Self::require_admin(&env, &admin)?;
+        admin.require_auth();
+        env.storage().instance().set(&DataKey::ReferralLimit, &limit);
+        Ok(())
+    }
+
+    /// Replace the caller's own display name (#1151). Same length rules as
+    /// registration; an event announces the new label for indexer refresh.
+    pub fn set_display_name(
+        env: Env,
+        user: Address,
+        display_name: String,
+    ) -> Result<(), ReferralError> {
+        user.require_auth();
+        let mut profile = Self::load_profile(&env, &user)
+            .ok_or(ReferralError::NotRegistered)?;
+        if Self::display_name_len(&display_name) == 0
+            || Self::display_name_len(&display_name) > MAX_DISPLAY_NAME_LEN {
+            return Err(ReferralError::InvalidName);
+        }
+        profile.display_name = display_name.clone();
+        env.storage().persistent().set(&DataKey::Profile(user.clone()), &profile);
+        if env.storage().persistent().has(&DataKey::DisplayName(user.clone())) {
+            env.storage().persistent().set(&DataKey::DisplayName(user.clone()), &display_name);
+        }
+        DisplayNameSetEvent { user, display_name }.publish(&env);
     /// Remove an abusive or impersonating display name (#1152). Admin only.
     /// The profile entry survives with an empty name so the leaderboard and
     /// indexer refresh to a blank label; an event announces the clear.
@@ -186,9 +228,17 @@ impl ReferralRegistryContract {
         if Self::is_registered(env.clone(), user.clone()) {
             return Err(ReferralError::AlreadyRegistered);
         }
+        if Self::display_name_len(&display_name) == 0
+            || Self::display_name_len(&display_name) > MAX_DISPLAY_NAME_LEN {
+            return Err(ReferralError::InvalidName);
+        }
         if let Some(ref ref_addr) = referrer {
             if *ref_addr == user {
                 return Err(ReferralError::SelfReferral);
+            }
+            let limit = Self::get_referral_limit(env.clone());
+            if limit > 0 && Self::get_referral_count(env.clone(), ref_addr.clone()) >= limit {
+                return Err(ReferralError::ReferralLimitReached);
             }
         }
         // Lever A: write ONE packed Profile entry (display_name + referrer)
@@ -330,6 +380,14 @@ impl ReferralRegistryContract {
 
     pub fn is_registered(env: Env, user: Address) -> bool {
         Self::load_profile(&env, &user).is_some()
+    }
+
+    fn display_name_len(name: &String) -> u32 {
+        name.len()
+    }
+
+    pub fn get_referral_limit(env: Env) -> u32 {
+        env.storage().instance().get(&DataKey::ReferralLimit).unwrap_or(DEFAULT_REFERRAL_LIMIT)
     }
 
     fn require_market_contract(env: &Env, caller: &Address) -> Result<(), ReferralError> {

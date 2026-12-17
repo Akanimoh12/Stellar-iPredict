@@ -1,8 +1,8 @@
 #![no_std]
 
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, Address, BytesN, Env,
-    MuxedAddress, String,
+    contract, contracterror, contractevent, contractimpl, contracttype, symbol_short,
+    Address, BytesN, Env, MuxedAddress, String, Vec,
 };
 
 // ── Storage TTL constants (mirrors prediction_market strategy) ────────────────
@@ -16,6 +16,9 @@ use soroban_sdk::{
 // See Issue #784.
 const TTL_BALANCE_BUMP: u32 = 3_153_600;
 const TTL_BALANCE_HIGH: u32 = 6_307_200;
+
+// #1148: the minter list is enumerable on-chain, so it must stay bounded.
+const MAX_MINTERS: u32 = 16;
 
 // ── Errors ────────────────────────────────────────────────────────────────────
 
@@ -35,6 +38,7 @@ pub enum TokenError {
     SupplyCapExceeded     = 10, // #785: mint would breach the configured cap
     BalanceOverflow       = 11, // #771, #773: balance overflow on mint/transfer
     Overflow              = 12, // #771, #773: arithmetic overflow on total supply
+    TooManyMinters        = 13, // #1148: minter set already at MAX_MINTERS
 }
 
 // ── Storage Keys ──────────────────────────────────────────────────────────────
@@ -52,6 +56,7 @@ pub enum DataKey {
     Symbol,
     Decimals,
     SupplyCap, // #785: optional maximum total supply (0 = uncapped)
+    Minters,  // #1148: bounded Vec<Address> mirror of AuthorizedMinter flags
 }
 
 // ── Allowance entry ───────────────────────────────────────────────────────────
@@ -137,6 +142,16 @@ impl IPredictTokenContract {
     pub fn set_minter(env: Env, minter: Address) -> Result<(), TokenError> {
         let admin: Address = Self::require_admin(&env)?;
         admin.require_auth();
+        let mut minters: Vec<Address> = env.storage().instance()
+            .get(&DataKey::Minters).unwrap_or(Vec::new(&env));
+        if !minters.iter().any(|current| current == minter) {
+            // #1148: keep the enumerable set bounded so get_minters stays cheap.
+            if minters.len() >= MAX_MINTERS {
+                return Err(TokenError::TooManyMinters);
+            }
+            minters.push_back(minter.clone());
+            env.storage().instance().set(&DataKey::Minters, &minters);
+        }
         env.storage().persistent().set(&DataKey::AuthorizedMinter(minter), &true);
         Ok(())
     }
@@ -144,8 +159,23 @@ impl IPredictTokenContract {
     pub fn remove_minter(env: Env, minter: Address) -> Result<(), TokenError> {
         let admin: Address = Self::require_admin(&env)?;
         admin.require_auth();
+        let minters: Vec<Address> = env.storage().instance()
+            .get(&DataKey::Minters).unwrap_or(Vec::new(&env));
+        let mut remaining = Vec::new(&env);
+        for current in minters.iter() {
+            if current != minter {
+                remaining.push_back(current.clone());
+            }
+        }
+        env.storage().instance().set(&DataKey::Minters, &remaining);
         env.storage().persistent().remove(&DataKey::AuthorizedMinter(minter));
         Ok(())
+    }
+
+    /// Enumerate the current minter set (#1148). Bounded by MAX_MINTERS, so
+    /// the read cost is fixed regardless of how long the token has lived.
+    pub fn get_minters(env: Env) -> Vec<Address> {
+        env.storage().instance().get(&DataKey::Minters).unwrap_or(Vec::new(&env))
     }
 
     // ── Supply cap (#785) ─────────────────────────────────────────────────

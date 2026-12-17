@@ -173,7 +173,7 @@ export function useLeaderboard(
     return () => {
       mountedRef.current = false;
     };
-  }, [fetchData]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fetchData]);
 
   // Auto-poll while visible (silent). Pauses when the tab is hidden.
   useVisiblePoll(() => {

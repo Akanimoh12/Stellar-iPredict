@@ -20,6 +20,10 @@ const DURATION_PRESETS = [
   { label: "30 Days", seconds: 2592000 },
 ];
 
+// Whole hours inside the contract's MIN_MARKET_DURATION (1h) and MAX_MARKET_DURATION (365d).
+const MIN_CUSTOM_HOURS = 1;
+const MAX_CUSTOM_HOURS = 365 * 24;
+
 export default function CreateMarketForm() {
   const { publicKey, signTransaction } = useWallet();
   const { showToast } = useToast();
@@ -34,15 +38,24 @@ export default function CreateMarketForm() {
   const [success, setSuccess] = useState(false);
   const submittingRef = useRef(false);
 
-  const effectiveDuration = useCustom
-    ? parseInt(customDuration, 10) * 3600
-    : durationSecs;
+  // Number, unlike parseInt, rejects partial input such as "1.5" or "12abc".
+  const customHours = Number(customDuration);
+  const isCustomValid =
+    Number.isInteger(customHours) &&
+    customHours >= MIN_CUSTOM_HOURS &&
+    customHours <= MAX_CUSTOM_HOURS;
+  // null marks an invalid custom duration.
+  const effectiveDuration = !useCustom
+    ? durationSecs
+    : isCustomValid
+      ? customHours * 3600
+      : null;
 
   const handleSubmit = useCallback(async () => {
     if (submittingRef.current) return;
     if (!publicKey || !question.trim()) return;
-    if (!effectiveDuration || effectiveDuration <= 0) {
-      setError("Duration must be positive");
+    if (effectiveDuration === null) {
+      setError(`Duration must be a whole number of hours from ${MIN_CUSTOM_HOURS} to ${MAX_CUSTOM_HOURS}`);
       return;
     }
 
@@ -193,7 +206,11 @@ export default function CreateMarketForm() {
                 placeholder="24"
                 value={customDuration}
                 onChange={(e) => setCustomDuration(e.target.value)}
-                min={1}
+                min={MIN_CUSTOM_HOURS}
+                max={MAX_CUSTOM_HOURS}
+                step={1}
+                aria-label="Custom duration in hours"
+                aria-invalid={customDuration !== "" && !isCustomValid}
                 className="w-24 px-3 py-2 rounded-xl bg-surface-hover border border-surface-border text-white text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/50"
               />
               <span className="text-sm text-slate-500">hours</span>

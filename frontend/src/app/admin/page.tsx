@@ -10,6 +10,18 @@ import ErrorBoundary from "@/components/ui/ErrorBoundary";
 import WalletConnect from "@/components/wallet/WalletConnect";
 import { FiShield, FiAlertTriangle } from "react-icons/fi";
 
+/**
+ * The wallet-address checks below only decide what to render. They are NOT
+ * access control: the address and this bundle live in the visitor's browser and
+ * can be altered, and ADMIN_PUBLIC_KEY is public.
+ *
+ * The control is the prediction_market contract. Every admin action on this page
+ * is a signed transaction, and the contract requires the caller's authorization
+ * (`require_auth`) and checks the caller's role against on-chain storage:
+ * admin for create, cancel and resolver/fee-recipient changes; admin or
+ * resolver to resolve; admin or fee recipient to withdraw. A new admin action
+ * must be enforced there the same way; gating it here is not enough.
+ */
 export default function AdminPage() {
   const { publicKey, connected } = useWallet();
 

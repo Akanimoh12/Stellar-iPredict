@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseConfig } from "@ipredict/shared";
 import { normalizeEnvironment, optionalEnv } from "../config/env.js";
 
 const positiveInteger = z.coerce.number().int().positive();
@@ -13,7 +14,8 @@ const schema = z.object({
   COUNCIL_SIZE: positiveInteger.default(7),
   COUNCIL_THRESHOLD: positiveInteger.default(4),
   DATABASE_URL: z.string().min(1),
-  SOROBAN_RPC_URL: z.string().url(),
+  SOROBAN_RPC_URL: z.string().url().optional(),
+  SOROBAN_RPC_URLS: z.string().optional(),
   POLL_INTERVAL_MS: positiveInteger.default(5_000),
   LOG_LEVEL: z.string().min(1).default("info"),
 
@@ -110,13 +112,12 @@ const schema = z.object({
 });
 
 export type AggregatorConfig = z.infer<typeof schema>;
+/**
+ * Validates the aggregator's environment (issue #631).
+ *
+ * Throws a `ConfigError` on failure; the entrypoint decides to exit. Schema and
+ * defaults stay in this file, the error shape is the shared one.
+ */
 export function loadAggregatorConfig(env: NodeJS.ProcessEnv = process.env): AggregatorConfig {
-  const result = schema.safeParse(normalizeEnvironment(env));
-  if (!result.success) {
-    const details = result.error.issues
-      .map((issue) => `  ${issue.path.join(".") || "config"}: ${issue.message}`)
-      .join("\n");
-    throw new Error(`[ipredict-oracle] invalid configuration:\n${details}`);
-  }
-  return result.data;
+  return parseConfig("ipredict-oracle", schema, normalizeEnvironment(env));
 }

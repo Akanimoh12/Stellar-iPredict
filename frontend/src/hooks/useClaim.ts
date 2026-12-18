@@ -1,9 +1,13 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import { claim } from "@/services/market";
+import { invalidateAfterClaim } from "@/services/cache";
 import { useWallet } from "@/hooks/useWallet";
+import { createLogger } from "@/utils/logger";
 import type { TransactionResult, AppError } from "@/types";
+
+const log = createLogger("useClaim");
 
 export type TxStage =
   | "idle"
@@ -28,14 +32,19 @@ export function useClaim(): UseClaimResult {
   const [loading, setLoading] = useState(false);
   const [stage, setStage] = useState<TxStage>("idle");
   const [error, setError] = useState<string | null>(null);
+  // Claim buttons share this hook per component; the ref guard is synchronous
+  // so rapid clicks cannot submit the same claim twice before re-render.
+  const inFlightRef = useRef(false);
 
   const submit = useCallback(
     async (marketId: number) => {
+      if (inFlightRef.current) return;
       if (!publicKey) {
         setError("Wallet not connected");
         return;
       }
 
+      inFlightRef.current = true;
       setLoading(true);
       setError(null);
       setResult(null);
@@ -55,6 +64,7 @@ export function useClaim(): UseClaimResult {
         if (txResult.success) {
           setStage("confirmed");
           setResult(txResult);
+          invalidateAfterClaim(marketId, publicKey);
         } else if (txResult.status === "pending") {
           setStage("submitting");
           setError(txResult.error || "Transaction confirmation is pending");
@@ -66,7 +76,7 @@ export function useClaim(): UseClaimResult {
         }
       } catch (err) {
         setStage("failed");
-        console.error("[iPredict] useClaim error:", err);
+        log.error("claim failed", { marketId, err });
         let message: string;
         if (isAppError(err)) {
           message = err.details && err.details !== err.message
@@ -79,6 +89,7 @@ export function useClaim(): UseClaimResult {
         }
         setError(message);
       } finally {
+        inFlightRef.current = false;
         setLoading(false);
       }
     },

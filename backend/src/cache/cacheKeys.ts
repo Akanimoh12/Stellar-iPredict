@@ -24,19 +24,23 @@ export type MarketId = number | string;
 
 let version = 1;
 
+/** Returns the version prefix used by every newly generated cache key. */
 export function getVersion(): string {
   return `v${version}`;
 }
 
+/** Advances the process-local key version, logically invalidating older keys. */
 export function bumpVersion(): string {
   version += 1;
   return getVersion();
 }
 
+/** Restores the initial key version; intended for deterministic tests only. */
 export function resetVersion(): void {
   version = 1;
 }
 
+/** Builds a namespaced, versioned key; callers must pass stable identifier parts. */
 export function cacheKey(entity: string, ...parts: CacheKeyPart[]): CacheKey {
   return [CACHE_NAMESPACE, getVersion(), entity, ...parts]
     .map(String)
@@ -77,6 +81,14 @@ export function marketsListKey(
   );
 }
 
+export function marketsSearchKey(
+  query: string,
+  page: number,
+  limit: number
+): CacheKey {
+  return cacheKey("markets", "search", query, page, limit);
+}
+
 export function leaderboardKey(): CacheKey {
   return cacheKey("leaderboard", "top20");
 }
@@ -97,6 +109,16 @@ export function oddsKey(id: MarketId): CacheKey {
   return cacheKey("odds", id);
 }
 
+/** Category list with market counts (#1174). */
+export function categoriesKey(): CacheKey {
+  return cacheKey("categories", "all");
+}
+
+/** A user's claimable positions (#1172); deleted by the indexer on claims. */
+export function claimableKey(address: string): CacheKey {
+  return cacheKey("claimable", address);
+}
+
 export const CACHE_TTLS = {
   marketsAll: 30,
   marketsActive: 15,
@@ -105,9 +127,18 @@ export const CACHE_TTLS = {
   statsGlobal: 60,
   bets: 30,
   odds: 30,
+  // Search keys are keyed on the normalised query, so each distinct query
+  // gets its own short-lived entry rather than a shared one.
+  marketsSearch: 30,
   // Short: a status page polls often, and a stale health signal is worse than
   // an extra query. Long enough to absorb a burst of pollers.
   statusFeed: 15,
+  // Categories change only when a market is created or settles; a few minutes
+  // of staleness in the counts is fine (#1174).
+  categories: 300,
+  // Per-address and invalidated by the indexer on claim events, so the TTL
+  // only bounds how long a newly resolved market can take to appear (#1172).
+  claimable: 60,
 } as const;
 
 export const CACHE_TTL_MS = {
@@ -118,7 +149,10 @@ export const CACHE_TTL_MS = {
   statsGlobal: CACHE_TTLS.statsGlobal * 1_000,
   bets: CACHE_TTLS.bets * 1_000,
   odds: CACHE_TTLS.odds * 1_000,
+  marketsSearch: CACHE_TTLS.marketsSearch * 1_000,
   statusFeed: CACHE_TTLS.statusFeed * 1_000,
+  categories: CACHE_TTLS.categories * 1_000,
+  claimable: CACHE_TTLS.claimable * 1_000,
 } as const;
 
 export const CACHE_KEYS = {
@@ -129,7 +163,10 @@ export const CACHE_KEYS = {
   statsGlobal: statsKey,
   bets: betsKey,
   odds: oddsKey,
+  marketsSearch: marketsSearchKey,
   statusFeed: statusKey,
+  categories: categoriesKey,
+  claimable: claimableKey,
 } as const;
 
 export const CACHE_REGISTRY = {
@@ -175,6 +212,24 @@ export const CACHE_REGISTRY = {
     ttl: CACHE_TTLS.odds,
     ttlSeconds: CACHE_TTLS.odds,
   },
+  marketsSearch: {
+    key: marketsSearchKey,
+    build: marketsSearchKey,
+    ttl: CACHE_TTLS.marketsSearch,
+    ttlSeconds: CACHE_TTLS.marketsSearch,
+  },
+  categories: {
+    key: categoriesKey,
+    build: categoriesKey,
+    ttl: CACHE_TTLS.categories,
+    ttlSeconds: CACHE_TTLS.categories,
+  },
+  claimable: {
+    key: claimableKey,
+    build: claimableKey,
+    ttl: CACHE_TTLS.claimable,
+    ttlSeconds: CACHE_TTLS.claimable,
+  },
 } as const;
 
 export const CACHE = CACHE_REGISTRY;
@@ -198,6 +253,8 @@ export const CACHE_ENTITIES = [
   "status",
   "bets",
   "odds",
+  "categories",
+  "claimable",
 ] as const;
 
 /** One of {@link CACHE_ENTITIES}. */

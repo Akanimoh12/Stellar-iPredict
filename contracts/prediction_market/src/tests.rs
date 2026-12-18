@@ -1,3 +1,6 @@
+// #797: This file is the canonical test module for prediction_market.
+// The duplicate mod test (src/test.rs) has been consolidated here.
+// All new tests should be added to this file only.
 #![cfg(test)]
 
 use super::*;
@@ -13,23 +16,23 @@ use referral_registry::ReferralRegistryContract;
 
 // ── Test Infrastructure ───────────────────────────────────────────────────────
 
-struct TestSetup {
-    env: Env,
-    client: PredictionMarketContractClient<'static>,
-    admin: Address,
-    market_id: Address,
-    token_id: Address,
-    leaderboard_id: Address,
-    referral_id: Address,
-    xlm_sac_id: Address,
-    xlm_admin: StellarAssetClient<'static>,
-    xlm: TokenClient<'static>,
-    token_client: ipredict_token::IPredictTokenContractClient<'static>,
-    leaderboard_client: leaderboard::LeaderboardContractClient<'static>,
-    referral_client: referral_registry::ReferralRegistryContractClient<'static>,
+pub(crate) struct TestSetup {
+    pub(crate) env: Env,
+    pub(crate) client: PredictionMarketContractClient<'static>,
+    pub(crate) admin: Address,
+    pub(crate) market_id: Address,
+    pub(crate) token_id: Address,
+    pub(crate) leaderboard_id: Address,
+    pub(crate) referral_id: Address,
+    pub(crate) xlm_sac_id: Address,
+    pub(crate) xlm_admin: StellarAssetClient<'static>,
+    pub(crate) xlm: TokenClient<'static>,
+    pub(crate) token_client: ipredict_token::IPredictTokenContractClient<'static>,
+    pub(crate) leaderboard_client: leaderboard::LeaderboardContractClient<'static>,
+    pub(crate) referral_client: referral_registry::ReferralRegistryContractClient<'static>,
 }
 
-fn setup() -> TestSetup {
+pub(crate) fn setup() -> TestSetup {
     let env = Env::default();
     env.mock_all_auths();
     env.budget().reset_unlimited();
@@ -106,7 +109,9 @@ pub fn check_invariant(t: &TestSetup) {
     
     let mut outstanding_stakes: i128 = 0;
     let mut escrowed_bonds: i128 = 0;
-    
+    // Floor division in payouts leaves < 1 stroop per unclaimed winner in the contract
+    let mut rounding_slack: i128 = 0;
+
     let market_count = t.client.get_market_count();
     for id in 1..=market_count {
         let market = t.client.get_market(&id);
@@ -138,6 +143,7 @@ pub fn check_invariant(t: &TestSetup) {
                         if let Ok(Ok(bet)) = t.client.try_get_bet(&id, &bettor) {
                             if bet.is_yes == market.outcome && !bet.claimed {
                                 outstanding_stakes += (bet.amount * total_pool) / winning_side;
+                                rounding_slack += 1;
                             }
                         }
                     }
@@ -149,9 +155,9 @@ pub fn check_invariant(t: &TestSetup) {
     }
     
     let accounted = outstanding_stakes + escrowed_bonds + acc_fees;
-    assert_eq!(
-        contract_balance,
-        accounted,
+    let surplus = contract_balance - accounted;
+    assert!(
+        surplus >= 0 && surplus <= rounding_slack,
         "Invariant violation! Balance: {}, Accounted: {} (Stakes: {}, Bonds: {}, Fees: {})",
         contract_balance, accounted, outstanding_stakes, escrowed_bonds, acc_fees
     );
@@ -165,11 +171,11 @@ impl Drop for TestSetup {
     }
 }
 
-fn fund_user(t: &TestSetup, user: &Address, amount: i128) {
+pub(crate) fn fund_user(t: &TestSetup, user: &Address, amount: i128) {
     t.xlm_admin.mint(user, &amount);
 }
 
-fn create_test_market(t: &TestSetup) -> u64 {
+pub(crate) fn create_test_market(t: &TestSetup) -> u64 {
     t.client.create_market(
         &t.admin,
         &String::from_str(&t.env, "Will BTC hit 100k?"),
@@ -179,7 +185,17 @@ fn create_test_market(t: &TestSetup) -> u64 {
     )
 }
 
-fn advance_time(env: &Env, secs: u64) {
+/// Place one bet on each side so the market clears the resolution liquidity floor (#794).
+pub(crate) fn seed_both_sides(t: &TestSetup, market_id: u64) {
+    for is_yes in [true, false] {
+        let who = Address::generate(&t.env);
+        fund_user(t, &who, 200_0000000);
+        // Equal to the common 50 XLM test stake, so pool payouts divide exactly for check_invariant
+        t.client.place_bet(&who, &market_id, &is_yes, &50_0000000_i128);
+    }
+}
+
+pub(crate) fn advance_time(env: &Env, secs: u64) {
     let current = env.ledger().timestamp();
     env.ledger().set(LedgerInfo {
         timestamp: current + secs,
@@ -316,6 +332,7 @@ fn test_reject_bet_expired_market() {
 fn test_reject_bet_resolved_market() {
     let t = setup();
     let id = create_test_market(&t);
+    seed_both_sides(&t, id);
     let user = Address::generate(&t.env);
     fund_user(&t, &user, 200_0000000);
     t.client.place_bet(&user, &id, &true, &50_0000000_i128);
@@ -394,6 +411,7 @@ fn test_reject_opposite_side_bet() {
 fn test_resolve_market() {
     let t = setup();
     let id = create_test_market(&t);
+    seed_both_sides(&t, id);
     let user = Address::generate(&t.env);
     fund_user(&t, &user, 200_0000000);
     t.client.place_bet(&user, &id, &true, &50_0000000_i128);
@@ -410,6 +428,7 @@ fn test_resolve_market() {
 fn test_resolver_can_resolve() {
     let t = setup();
     let id = create_test_market(&t);
+    seed_both_sides(&t, id);
     let user = Address::generate(&t.env);
     fund_user(&t, &user, 200_0000000);
     t.client.place_bet(&user, &id, &true, &50_0000000_i128);
@@ -446,6 +465,7 @@ fn test_resolver_registry_removes_addresses() {
 fn test_reject_resolve_market_non_resolver() {
     let t = setup();
     let id = create_test_market(&t);
+    seed_both_sides(&t, id);
     let user = Address::generate(&t.env);
     fund_user(&t, &user, 200_0000000);
     t.client.place_bet(&user, &id, &true, &50_0000000_i128);
@@ -461,6 +481,7 @@ fn test_reject_resolve_market_non_resolver() {
 fn test_reject_double_resolution() {
     let t = setup();
     let id = create_test_market(&t);
+    seed_both_sides(&t, id);
     let user = Address::generate(&t.env);
     fund_user(&t, &user, 200_0000000);
     t.client.place_bet(&user, &id, &true, &50_0000000_i128);
@@ -541,6 +562,7 @@ fn test_cancel_refund_non_cancelled_rejected() {
 fn test_reject_cancel_resolved_market() {
     let t = setup();
     let id = create_test_market(&t);
+    seed_both_sides(&t, id);
     let user = Address::generate(&t.env);
     fund_user(&t, &user, 200_0000000);
     t.client.place_bet(&user, &id, &true, &50_0000000_i128);
@@ -608,6 +630,7 @@ fn test_claim_loser() {
 fn test_reject_double_claim() {
     let t = setup();
     let id = create_test_market(&t);
+    seed_both_sides(&t, id);
     let user = Address::generate(&t.env);
     fund_user(&t, &user, 200_0000000);
     t.client.place_bet(&user, &id, &true, &100_0000000_i128);
@@ -847,6 +870,7 @@ fn test_double_init_rejected() {
 fn test_reject_resolve_before_deadline() {
     let t = setup();
     let id = create_test_market(&t);
+    seed_both_sides(&t, id);
     let user = Address::generate(&t.env);
     fund_user(&t, &user, 200_0000000);
     t.client.place_bet(&user, &id, &true, &50_0000000_i128);
@@ -869,6 +893,7 @@ fn test_withdraw_fees_zero() {
 fn test_claim_no_bet_found() {
     let t = setup();
     let id = create_test_market(&t);
+    seed_both_sides(&t, id);
     let user = Address::generate(&t.env);
     fund_user(&t, &user, 200_0000000);
     t.client.place_bet(&user, &id, &true, &50_0000000_i128);
@@ -939,44 +964,26 @@ fn test_create_multiple_markets() {
     assert_eq!(t.client.get_market(&id2).category, Category::Sports);
 }
 
-// ── 41. Empty-side resolution: pool goes to AccumulatedFees, admin can withdraw ─
+// ── 41. One-sided markets cannot resolve, regardless of outcome ───────────────
 
 #[test]
-fn test_empty_side_resolution_pool_to_fees() {
+fn test_reject_resolve_one_sided_markets_for_both_sides_and_outcomes() {
     let t = setup();
-    let id = create_test_market(&t);
-    let alice = Address::generate(&t.env);
-    fund_user(&t, &alice, 200_0000000);
-
-    // Only YES bets — no one bets NO
-    t.client.place_bet(&alice, &id, &true, &100_0000000_i128);
-    let fees_before = t.client.get_accumulated_fees();
-    assert_eq!(fees_before, 2_0000000); // 2% platform fee
-
-    // Advance past end_time and resolve NO (empty winning side)
+    let scenarios = [(true, true), (true, false), (false, true), (false, false)];
+    let mut markets = Vec::new(&t.env);
+    for (picked_yes, _) in scenarios {
+        let id = create_test_market(&t);
+        let bettor = Address::generate(&t.env);
+        fund_user(&t, &bettor, 200_0000000);
+        t.client.place_bet(&bettor, &id, &picked_yes, &100_0000000_i128);
+        markets.push_back(id);
+    }
     advance_time(&t.env, 3601);
-    t.client.resolve_market(&t.admin, &id, &false); // total_no == 0
 
-    // The entire pool (total_yes net = 98 XLM) must be swept into AccumulatedFees
-    let fees_after = t.client.get_accumulated_fees();
-    assert_eq!(fees_after, fees_before + 98_0000000,
-        "entire YES pool should sweep to fees when NO side is empty");
-
-    // Admin can withdraw the swept pool
-    let treasury = Address::generate(&t.env);
-    let before = t.xlm.balance(&treasury);
-    let withdrawn = t.client.withdraw_fees(&t.admin, &treasury);
-    assert_eq!(withdrawn, fees_after);
-    assert_eq!(t.xlm.balance(&treasury), before + fees_after);
-    assert_eq!(t.client.get_accumulated_fees(), 0);
-
-    // Alice (was YES, losing side) can still claim — gets IPRED tokens + points
-    t.client.claim(&alice, &id);
-    let bet = t.client.get_bet(&id, &alice);
-    assert!(bet.claimed);
-    // Gets lose-tier rewards because winning_side == 0
-    assert_eq!(t.token_client.balance(&alice), 2_0000000); // LOSE_TOKENS
-    assert_eq!(t.leaderboard_client.get_points(&alice), 10); // LOSE_POINTS
+    for (index, (_, outcome)) in scenarios.iter().enumerate() {
+        let result = t.client.try_resolve_market(&t.admin, &markets.get(index as u32).unwrap(), outcome);
+        assert!(matches!(result, Err(Ok(MarketError::InsufficientLiquidity))));
+    }
 }
 
 // ── 42. Cancel accumulates fees on multiple bets correctly ────────────────────
@@ -1551,6 +1558,36 @@ fn test_reject_finalize_without_submission() {
 // ── 64. Council upholds the submission — bond math + conservation ────────────
 
 #[test]
+fn test_council_member_cannot_repeat_same_side_vote() {
+    let t = setup();
+    let m = expired_market_with_bets(&t);
+    let submitter = funded_user(&t, SUB_BOND);
+    let challenger = funded_user(&t, DIS_BOND);
+
+    t.client.submit_outcome(&submitter, &m.id, &true, &SUB_BOND);
+    t.client.challenge(&challenger, &m.id, &DIS_BOND);
+    t.client.vote_on_challenge(&t.admin, &m.id, &true);
+
+    assert!(t.client.try_vote_on_challenge(&t.admin, &m.id, &true).is_err());
+    assert_eq!(t.client.get_council_vote_count(&m.id), 1);
+}
+
+#[test]
+fn test_council_member_cannot_flip_vote() {
+    let t = setup();
+    let m = expired_market_with_bets(&t);
+    let submitter = funded_user(&t, SUB_BOND);
+    let challenger = funded_user(&t, DIS_BOND);
+
+    t.client.submit_outcome(&submitter, &m.id, &true, &SUB_BOND);
+    t.client.challenge(&challenger, &m.id, &DIS_BOND);
+    t.client.vote_on_challenge(&t.admin, &m.id, &true);
+
+    assert!(t.client.try_vote_on_challenge(&t.admin, &m.id, &false).is_err());
+    assert_eq!(t.client.get_council_vote_count(&m.id), 1);
+}
+
+#[test]
 fn test_council_upholds_submission_bond_math() {
     let t = setup();
     let m = expired_market_with_bets(&t);
@@ -2113,6 +2150,7 @@ fn test_cancel_unsubmitted_market_rejected_before_expiry() {
 fn test_cancel_unsubmitted_market_rejected_with_submission() {
     let t = setup();
     let id = create_test_market(&t);
+    seed_both_sides(&t, id);
     let submitter = Address::generate(&t.env);
     fund_user(&t, &submitter, 500_0000000);
 
@@ -2180,4 +2218,748 @@ fn council_ruling(t: &TestSetup, caller: &Address, market_id: u64, outcome: bool
         }
     }
     t.client.resolve_challenge(caller, &market_id, &outcome);
+}
+
+// ── Pause, paged bettors, version and migration (#786, #788, #790, #791) ──────
+
+#[test]
+fn test_pause_blocks_bets_and_market_creation() {
+    let t = setup();
+    let id = create_test_market(&t);
+    let alice = Address::generate(&t.env);
+    fund_user(&t, &alice, 200_0000000);
+
+    t.client.set_paused(&t.admin, &true);
+    assert!(t.client.is_paused());
+    assert!(t.client.try_place_bet(&alice, &id, &true, &10_0000000_i128).is_err());
+    assert!(t.client.try_create_market(
+        &t.admin,
+        &String::from_str(&t.env, "Paused?"),
+        &String::from_str(&t.env, ""),
+        &Category::Crypto,
+        &3600,
+    ).is_err());
+
+    t.client.set_paused(&t.admin, &false);
+    t.client.place_bet(&alice, &id, &true, &10_0000000_i128);
+}
+
+#[test]
+fn test_set_paused_requires_admin() {
+    let t = setup();
+    let rando = Address::generate(&t.env);
+    assert!(t.client.try_set_paused(&rando, &true).is_err());
+    assert!(!t.client.is_paused());
+}
+
+#[test]
+fn test_bettors_page_is_bounded_and_ordered() {
+    let t = setup();
+    let id = create_test_market(&t);
+    let alice = Address::generate(&t.env);
+    let bob = Address::generate(&t.env);
+    let charlie = Address::generate(&t.env);
+    fund_user(&t, &alice, 200_0000000);
+    fund_user(&t, &bob, 200_0000000);
+    fund_user(&t, &charlie, 200_0000000);
+    t.client.place_bet(&alice, &id, &true, &10_0000000_i128);
+    t.client.place_bet(&bob, &id, &false, &20_0000000_i128);
+    t.client.place_bet(&charlie, &id, &true, &30_0000000_i128);
+
+    let page = t.client.get_market_bettors_page(&id, &0, &2);
+    assert_eq!(page.len(), 2);
+    assert_eq!(page.get(0).unwrap(), alice);
+    assert_eq!(page.get(1).unwrap(), bob);
+
+    let tail = t.client.get_market_bettors_page(&id, &2, &10);
+    assert_eq!(tail.len(), 1);
+    assert_eq!(tail.get(0).unwrap(), charlie);
+
+    assert_eq!(t.client.get_market_bettors_page(&id, &5, &10).len(), 0);
+}
+
+#[test]
+fn test_version_and_schema_version() {
+    let t = setup();
+    assert_eq!(t.client.version(), String::from_str(&t.env, env!("CARGO_PKG_VERSION")));
+    assert_eq!(t.client.schema_version(), 1);
+}
+
+#[test]
+fn test_migrate_is_admin_only_and_idempotent() {
+    let t = setup();
+    let rando = Address::generate(&t.env);
+    assert!(t.client.try_migrate(&rando).is_err());
+    assert_eq!(t.client.migrate(&t.admin), 1);
+    assert_eq!(t.client.migrate(&t.admin), 1);
+    assert_eq!(t.client.schema_version(), 1);
+}
+
+// ── Market bounds, admin rotation (#789, #792, #793) ─────────────────────────
+
+#[test]
+#[should_panic(expected = "Error(Contract, #28)")] // InvalidQuestion
+fn test_reject_question_too_long() {
+    let t = setup();
+    let long = String::from_bytes(&t.env, &[b'q'; 201]);
+    t.client.create_market(&t.admin, &long, &String::from_str(&t.env, "https://x.png"), &Category::Other, &3600_u64);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #28)")] // InvalidQuestion
+fn test_reject_empty_question() {
+    let t = setup();
+    t.client.create_market(&t.admin, &String::from_str(&t.env, ""), &String::from_str(&t.env, "https://x.png"), &Category::Other, &3600_u64);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #29)")] // InvalidDuration
+fn test_reject_duration_below_minimum() {
+    let t = setup();
+    create_test_market_with_duration(&t, 3599);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #29)")] // InvalidDuration
+fn test_reject_duration_beyond_horizon() {
+    let t = setup();
+    create_test_market_with_duration(&t, 31_536_001);
+}
+
+fn create_test_market_with_duration(t: &TestSetup, duration: u64) -> u64 {
+    t.client.create_market(
+        &t.admin,
+        &String::from_str(&t.env, "Duration check?"),
+        &String::from_str(&t.env, "https://x.png"),
+        &Category::Other,
+        &duration,
+    )
+}
+
+#[test]
+fn test_two_step_admin_transfer() {
+    let t = setup();
+    let next = Address::generate(&t.env);
+    t.client.propose_admin(&t.admin, &next);
+    t.client.accept_admin(&next);
+    // The nominee is now admin and can create markets
+    t.client.create_market(&next, &String::from_str(&t.env, "Owned by new admin"), &String::from_str(&t.env, "https://x.png"), &Category::Other, &3600_u64);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #31)")] // NoPendingAdmin
+fn test_accept_admin_without_proposal_rejected() {
+    let t = setup();
+    let rando = Address::generate(&t.env);
+    t.client.accept_admin(&rando);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3)")] // NotAdmin
+fn test_propose_admin_by_non_admin_rejected() {
+    let t = setup();
+    let rando = Address::generate(&t.env);
+    let next = Address::generate(&t.env);
+    t.client.propose_admin(&rando, &next);
+}
+
+#[test]
+fn test_category_registry_admin_management() {
+    let t = setup();
+    // Default categories allowed
+    assert!(t.client.is_category_allowed(&Category::Crypto));
+
+    // Admin can remove a category
+    t.client.remove_category(&t.admin, &Category::Crypto);
+    assert!(!t.client.is_category_allowed(&Category::Crypto));
+
+    // Creating market with removed category fails
+    let res = t.client.try_create_market(
+        &t.admin,
+        &String::from_str(&t.env, "Will ETH flip BTC?"),
+        &String::from_str(&t.env, "https://x.png"),
+        &Category::Crypto,
+        &3600_u64,
+    );
+    assert_eq!(res, Err(Ok(MarketError::InvalidCategory)));
+
+    // Admin can re-add category
+    t.client.add_category(&t.admin, &Category::Crypto);
+    assert!(t.client.is_category_allowed(&Category::Crypto));
+
+    // Creating market succeeds now
+    let market_id = t.client.create_market(
+        &t.admin,
+        &String::from_str(&t.env, "Will ETH flip BTC?"),
+        &String::from_str(&t.env, "https://x.png"),
+        &Category::Crypto,
+        &3600_u64,
+    );
+    assert_eq!(market_id, 1);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3)")] // NotAdmin
+fn test_category_registry_non_admin_rejected() {
+    let t = setup();
+    let rando = Address::generate(&t.env);
+    t.client.remove_category(&rando, &Category::Crypto);
+}
+
+// ── Referral cache refresh, uninitialized reads, rate window (#772, #779, #780) ──
+
+fn cached_has_referrer(t: &TestSetup, user: &Address) -> Option<bool> {
+    t.env.as_contract(&t.market_id, || {
+        t.env
+            .storage()
+            .persistent()
+            .get(&DataKey::HasReferrer(user.clone()))
+    })
+}
+
+#[test]
+fn test_referrer_registered_after_first_bet_earns_fees() {
+    let t = setup();
+    let id = create_test_market(&t);
+    let user = Address::generate(&t.env);
+    let referrer = Address::generate(&t.env);
+    fund_user(&t, &user, 500_0000000);
+
+    // First bet before registering: full 2% goes to the platform, `false` is cached.
+    t.client.place_bet(&user, &id, &true, &100_0000000_i128);
+    assert_eq!(t.client.get_accumulated_fees(), 2_0000000);
+    assert_eq!(cached_has_referrer(&t, &user), Some(false));
+
+    t.referral_client.register_referral(
+        &user,
+        &String::from_str(&t.env, "Late"),
+        &Some(referrer.clone()),
+    );
+
+    // The stale `false` is refreshed: the referrer now earns the 0.5% share.
+    t.client.place_bet(&user, &id, &true, &100_0000000_i128);
+    assert_eq!(t.client.get_accumulated_fees(), 2_0000000 + 1_5000000);
+    assert_eq!(t.xlm.balance(&referrer), 5000000);
+    assert_eq!(t.leaderboard_client.get_points(&referrer), 3);
+    assert_eq!(cached_has_referrer(&t, &user), Some(true));
+}
+
+#[test]
+fn test_cached_no_referrer_still_routes_fee_to_platform() {
+    let t = setup();
+    let id = create_test_market(&t);
+    let user = Address::generate(&t.env);
+    fund_user(&t, &user, 500_0000000);
+
+    t.client.place_bet(&user, &id, &true, &100_0000000_i128);
+    // Registering without a referrer keeps the cached `false` correct.
+    t.referral_client
+        .register_referral(&user, &String::from_str(&t.env, "Solo"), &None);
+    t.client.place_bet(&user, &id, &true, &100_0000000_i128);
+
+    assert_eq!(t.client.get_accumulated_fees(), 4_0000000);
+    assert_eq!(t.xlm.balance(&t.referral_id), 0);
+    assert_eq!(cached_has_referrer(&t, &user), Some(false));
+    check_invariant(&t);
+}
+
+#[test]
+fn test_get_config_before_initialize_returns_not_initialized() {
+    let env = Env::default();
+    let contract_id = env.register(PredictionMarketContract, ());
+    let client = PredictionMarketContractClient::new(&env, &contract_id);
+
+    assert_eq!(
+        client.try_get_config(),
+        Err(Ok(MarketError::NotInitialized))
+    );
+}
+
+#[test]
+fn test_get_config_after_initialize_returns_addresses() {
+    let t = setup();
+    let cfg = t.client.get_config();
+    assert_eq!(cfg.token, t.token_id);
+    assert_eq!(cfg.referral, t.referral_id);
+    assert_eq!(cfg.leaderboard, t.leaderboard_id);
+    assert_eq!(cfg.xlm_sac, t.xlm_sac_id);
+}
+
+#[test]
+fn test_rate_limiter_window_ahead_of_now_does_not_trap() {
+    let t = setup();
+    let future_ws = t.env.ledger().timestamp() + 10_000;
+    t.env.as_contract(&t.market_id, || {
+        t.env
+            .storage()
+            .instance()
+            .set(&DataKey::RateWindow, &(future_ws, 0_u32));
+    });
+
+    // Previously `now - ws` underflowed and trapped; now it counts against that window.
+    assert_eq!(create_test_market(&t), 1);
+    let window: (u64, u32) = t.env.as_contract(&t.market_id, || {
+        t.env
+            .storage()
+            .instance()
+            .get(&DataKey::RateWindow)
+            .unwrap()
+    });
+    assert_eq!(window, (future_ws, 1));
+}
+// ── #805: bets reach the leaderboard exactly once ─────────────────────────────
+// `place_bet` deliberately does not call `record_bet` (a no-op kept for ABI
+// compatibility): a bet is counted when it settles, by the single `reward` call
+// made from `claim`. These tests pin that contract boundary.
+
+/// `[total, won, lost]` bets as the leaderboard reports them.
+fn bet_stats(t: &TestSetup, user: &Address) -> [u32; 3] {
+    let s = t.leaderboard_client.get_stats(user);
+    [s.total_bets, s.won_bets, s.lost_bets]
+}
+
+/// Events the leaderboard emitted during the most recent top-level call.
+fn leaderboard_event_count(t: &TestSetup) -> usize {
+    t.env
+        .events()
+        .all()
+        .filter_by_contract(&t.leaderboard_id)
+        .events()
+        .len()
+}
+
+/// Alice on YES and Bob on NO with equal stakes; the caller resolves the market.
+fn market_with_two_bets(t: &TestSetup, alice: &Address, bob: &Address) -> u64 {
+    let id = create_test_market(t);
+    for (user, side) in [(alice, true), (bob, false)] {
+        fund_user(t, user, 100_0000000);
+        t.client.place_bet(user, &id, &side, &100_0000000_i128);
+        assert_eq!(
+            leaderboard_event_count(t),
+            0,
+            "placing a bet must not touch the leaderboard"
+        );
+    }
+    id
+}
+
+#[test]
+fn test_leaderboard_counts_each_bet_once_on_settlement() {
+    let t = setup();
+    let (alice, bob) = (Address::generate(&t.env), Address::generate(&t.env));
+    let id = market_with_two_bets(&t, &alice, &bob);
+    assert_eq!(bet_stats(&t, &alice), [0, 0, 0]);
+    assert_eq!(bet_stats(&t, &bob), [0, 0, 0]);
+
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+
+    t.client.claim(&alice, &id);
+    assert_eq!(leaderboard_event_count(&t), 1);
+    assert_eq!(bet_stats(&t, &alice), [1, 1, 0]);
+    assert_eq!(
+        bet_stats(&t, &bob),
+        [0, 0, 0],
+        "another user's claim must not count"
+    );
+
+    t.client.claim(&bob, &id);
+    assert_eq!(leaderboard_event_count(&t), 1);
+    assert_eq!(bet_stats(&t, &bob), [1, 0, 1]);
+}
+
+#[test]
+fn test_leaderboard_ignores_rejected_repeat_claim() {
+    let t = setup();
+    let (alice, bob) = (Address::generate(&t.env), Address::generate(&t.env));
+    let id = market_with_two_bets(&t, &alice, &bob);
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+    t.client.claim(&alice, &id);
+    let before = t.leaderboard_client.get_stats(&alice);
+
+    assert_eq!(
+        t.client.try_claim(&alice, &id),
+        Err(Ok(MarketError::AlreadyClaimed))
+    );
+    assert_eq!(t.leaderboard_client.get_stats(&alice), before);
+}
+
+#[test]
+fn test_leaderboard_counts_increased_position_as_one_bet() {
+    let t = setup();
+    let (alice, bob) = (Address::generate(&t.env), Address::generate(&t.env));
+    let id = market_with_two_bets(&t, &alice, &bob);
+    fund_user(&t, &alice, 100_0000000);
+    t.client.place_bet(&alice, &id, &true, &100_0000000_i128);
+
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+    t.client.claim(&alice, &id);
+    assert_eq!(bet_stats(&t, &alice), [1, 1, 0]);
+}
+
+#[test]
+fn test_leaderboard_counts_bets_per_market() {
+    let t = setup();
+    let (alice, bob) = (Address::generate(&t.env), Address::generate(&t.env));
+    let first = market_with_two_bets(&t, &alice, &bob);
+    let second = market_with_two_bets(&t, &alice, &bob);
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &first, &true);
+    t.client.resolve_market(&t.admin, &second, &false);
+
+    t.client.claim(&alice, &first);
+    assert_eq!(bet_stats(&t, &alice), [1, 1, 0]);
+    t.client.claim(&alice, &second);
+    assert_eq!(bet_stats(&t, &alice), [2, 1, 1]);
+}
+
+#[test]
+fn test_leaderboard_record_bet_from_market_does_not_double_count() {
+    let t = setup();
+    let (alice, bob) = (Address::generate(&t.env), Address::generate(&t.env));
+    let id = market_with_two_bets(&t, &alice, &bob);
+
+    // A legacy caller still invoking record_bet must not add to the settled count.
+    t.leaderboard_client.record_bet(&t.market_id, &alice);
+    assert_eq!(bet_stats(&t, &alice), [0, 0, 0]);
+
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+    t.client.claim(&alice, &id);
+    assert_eq!(bet_stats(&t, &alice), [1, 1, 0]);
+}
+
+// ── #804: a capped referrer's fee stays with the platform ─────────────────────
+
+#[test]
+fn test_capped_referral_fee_accrues_to_platform() {
+    let t = setup();
+    let id = create_test_market(&t);
+    let (user, referrer) = (Address::generate(&t.env), Address::generate(&t.env));
+    fund_user(&t, &user, 400_0000000);
+    t.referral_client.register_referral(
+        &user,
+        &String::from_str(&t.env, "Bettor"),
+        &Some(referrer.clone()),
+    );
+    // Room for exactly one 0.5 XLM referral fee.
+    t.referral_client.set_earnings_cap(&t.admin, &5_000_000);
+    let bet = || t.client.place_bet(&user, &id, &true, &100_0000000_i128);
+
+    bet();
+    assert_eq!(t.client.get_accumulated_fees(), 15_000_000);
+
+    // Capped: the platform books the full 2%. The second capped bet takes the
+    // cached "no referrer" path in place_bet.
+    bet();
+    assert_eq!(t.client.get_accumulated_fees(), 35_000_000);
+    bet();
+    assert_eq!(t.client.get_accumulated_fees(), 55_000_000);
+    assert_eq!(t.xlm.balance(&referrer), 5_000_000);
+
+    // Raising the cap resumes payouts despite that cached value.
+    t.referral_client.set_earnings_cap(&t.admin, &10_000_000);
+    bet();
+    assert_eq!(t.client.get_accumulated_fees(), 70_000_000);
+    assert_eq!(t.xlm.balance(&referrer), 10_000_000);
+    assert_eq!(t.xlm.balance(&t.referral_id), 0);
+}
+
+// ── #1157: category removal guarded by open-market usage ─────────────────────
+
+#[test]
+fn test_remove_category_blocked_while_open_markets_use_it() {
+    let t = setup();
+    let id = create_test_market(&t); // Crypto category, still open
+
+    assert_eq!(
+        t.client.try_remove_category(&t.admin, &Category::Crypto),
+        Err(Ok(MarketError::CategoryInUse))
+    );
+    // Registry and allow-list keep the category while the market is open.
+    assert!(t.client.is_category_allowed(&Category::Crypto));
+
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+
+    // Once no open market references it, removal succeeds.
+    assert_eq!(
+        t.client.try_remove_category(&t.admin, &Category::Crypto),
+        Ok(Ok(()))
+    );
+    assert!(!t.client.is_category_allowed(&Category::Crypto));
+    assert!(
+        t.client.try_create_market(
+            &t.admin,
+            &String::from_str(&t.env, "Blocked?"),
+            &String::from_str(&t.env, ""),
+            &Category::Crypto,
+            &3600_u64,
+        ).is_err()
+    );
+}
+
+#[test]
+fn test_remove_category_allows_unused_category() {
+    let t = setup();
+    // No market was ever created with Entertainment in this env.
+    assert_eq!(
+        t.client.try_remove_category(&t.admin, &Category::Entertainment),
+        Ok(Ok(()))
+    );
+    assert!(!t.client.is_category_allowed(&Category::Entertainment));
+}
+
+// ── #1158: resolver activity timestamps ──────────────────────────────────────
+
+#[test]
+fn test_resolver_last_active_updates_on_resolve_and_submit() {
+    let t = setup();
+    let resolve_target = create_test_market(&t);
+    seed_both_sides(&t, resolve_target);
+    let submit_target = create_test_market(&t);
+    seed_both_sides(&t, submit_target);
+
+    let resolver = Address::generate(&t.env);
+    t.client.add_resolver(&t.admin, &resolver);
+    assert_eq!(t.client.get_resolver_last_active(&resolver), None);
+
+    advance_time(&t.env, 3601);
+    let resolve_now = t.env.ledger().timestamp();
+    t.client.resolve_market(&resolver, &resolve_target, &true);
+    assert_eq!(t.client.get_resolver_last_active(&resolver), Some(resolve_now));
+
+    let submitter = Address::generate(&t.env);
+    fund_user(&t, &submitter, 500_0000000);
+    advance_time(&t.env, 10);
+    let submit_now = t.env.ledger().timestamp();
+    t.client.submit_outcome(&submitter, &submit_target, &true, &SUB_BOND);
+    assert_eq!(t.client.get_resolver_last_active(&submitter), Some(submit_now));
+}
+
+// ── #1160: council quorum before resolve_challenge ────────────────────────────
+
+fn escalate_for_quorum(t: &TestSetup) -> u64 {
+    let id = create_test_market(t);
+    seed_both_sides(t, id);
+    let submitter = Address::generate(&t.env);
+    let challenger = Address::generate(&t.env);
+    fund_user(t, &submitter, 500_0000000);
+    fund_user(t, &challenger, 500_0000000);
+    advance_time(&t.env, 3601);
+    t.client.submit_outcome(&submitter, &id, &true, &SUB_BOND);
+    t.client.challenge(&challenger, &id, &DIS_BOND);
+    id
+}
+
+#[test]
+fn test_resolve_challenge_rejects_below_configured_quorum() {
+    let t = setup();
+    let id = escalate_for_quorum(&t);
+
+    t.client.set_council_quorum(&t.admin, &3);
+    assert_eq!(t.client.get_council_quorum(), 3);
+
+    let voter_a = Address::generate(&t.env);
+    let voter_b = Address::generate(&t.env);
+    t.client.add_resolver(&t.admin, &voter_a);
+    t.client.add_resolver(&t.admin, &voter_b);
+
+    t.client.vote_on_challenge(&t.admin, &id, &true);
+    t.client.vote_on_challenge(&voter_a, &id, &true);
+
+    let submission = t.client.get_oracle_submission(&id);
+    let now = t.env.ledger().timestamp();
+    if now < submission.council_deadline {
+        advance_time(&t.env, submission.council_deadline - now);
+    }
+
+    // Two votes against a quorum of three: rejected with a dedicated error.
+    assert_eq!(
+        t.client.try_resolve_challenge(&t.admin, &id, &true),
+        Err(Ok(MarketError::QuorumNotMet))
+    );
+
+    t.client.vote_on_challenge(&voter_b, &id, &true);
+    t.client.resolve_challenge(&t.admin, &id, &true);
+
+    let finalized = t.client.get_oracle_submission(&id);
+    assert_eq!(finalized.state, OracleState::Finalized);
+    let market = t.client.get_market(&id);
+    assert!(market.resolved);
+    assert!(market.outcome);
+}
+
+#[test]
+fn test_challenge_timeout_fallback_without_quorum() {
+    let t = setup();
+    let id = escalate_for_quorum(&t);
+
+    // Quorum deliberately unreachable with a single council vote.
+    t.client.set_council_quorum(&t.admin, &5);
+    t.client.vote_on_challenge(&t.admin, &id, &true);
+
+    let submission = t.client.get_oracle_submission(&id);
+    let now = t.env.ledger().timestamp();
+    advance_time(&t.env, submission.council_deadline - now + 1);
+
+    t.client.finalize_challenge_timeout(&id);
+
+    let finalized = t.client.get_oracle_submission(&id);
+    assert_eq!(finalized.state, OracleState::Finalized);
+    let market = t.client.get_market(&id);
+    assert!(market.resolved);
+    // The submitted outcome stands and bonds were returned, not confiscated.
+    assert_eq!(market.outcome, finalized.outcome);
+}
+
+#[test]
+fn test_set_council_quorum_rejects_non_admin_and_zero() {
+    let t = setup();
+    let rando = Address::generate(&t.env);
+    assert_eq!(
+        t.client.try_set_council_quorum(&rando, &2),
+        Err(Ok(MarketError::NotAdmin))
+    );
+    assert_eq!(
+        t.client.try_set_council_quorum(&t.admin, &0),
+        Err(Ok(MarketError::InvalidQuorum))
+    );
+}
+
+// ── #1154: reentrancy-style guard around claim payout ───────────────────────
+//
+// claim must persist entry.claimed BEFORE any external call (token transfer,
+// leaderboard cross-call). This test drives the claim path twice inside the
+// contract frame and asserts the second, nested attempt fails with
+// AlreadyClaimed while exactly one payout leaves the contract. If the flag
+// ever moves after the transfer, the nested call succeeds and this fails.
+#[test]
+fn test_nested_claim_during_payout_fails_and_pays_once() {
+    let t = setup();
+    let id = create_test_market(&t);
+    seed_both_sides(&t, id);
+    let alice = Address::generate(&t.env);
+    let bob = Address::generate(&t.env);
+    fund_user(&t, &alice, 200_0000000);
+    fund_user(&t, &bob, 200_0000000);
+    t.client.place_bet(&alice, &id, &true, &100_0000000_i128);
+    t.client.place_bet(&bob, &id, &false, &100_0000000_i128);
+
+    let alice_pre_claim = t.xlm.balance(&alice);
+    let contract_pre_claim = t.xlm.balance(&t.market_id);
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+
+    // Simulate a malicious token / leaderboard callback re-entering claim
+    // while the outer claim is still mid-flight: both attempts run inside one
+    // contract frame, mirroring the nesting such a callback would create.
+    t.env.as_contract(&t.market_id, || {
+        PredictionMarketContract::claim(t.env.clone(), alice.clone(), id).unwrap();
+        let nested = PredictionMarketContract::claim(t.env.clone(), alice.clone(), id);
+        assert_eq!(nested, Err(MarketError::AlreadyClaimed));
+    });
+
+    // Exactly one payout happened.
+    assert_eq!(t.xlm.balance(&alice) - alice_pre_claim, 196_0000000);
+    assert_eq!(t.xlm.balance(&t.market_id), contract_pre_claim - 196_0000000);
+    // The persisted flag is set, so any later client-level claim also fails.
+    let bet = t.client.get_bet(&id, &alice);
+    assert!(bet.claimed);
+    assert!(t.client.try_claim(&alice, &id).is_err());
+}
+
+// ── #1155: entrypoint CPU / memory budget baselines ──────────────────────────
+//
+// Fee sponsorship pays for every user transaction, so each public entrypoint
+// carries a regression ceiling. The ceilings are intentionally generous: the
+// goal is to fail loudly on order-of-magnitude regressions, not to pin exact
+// numbers. Documented baseline table (stroop-free units):
+//
+//   entrypoint          cpu instruction ceiling   memory bytes ceiling
+//   get_config                       5_000_000_000            2_000_000
+//   get_market                       5_000_000_000            2_000_000
+//   create_market                    5_000_000_000            2_000_000
+//   place_bet                        5_000_000_000            2_000_000
+//   claim                            5_000_000_000            2_000_000
+//
+// A regression message names the entrypoint and both measured values, so CI
+// output is actionable without opening the test source.
+const ENTRYPOINT_CPU_CEILING: u64 = 5_000_000_000;
+const ENTRYPOINT_MEM_CEILING: u64 = 2_000_000;
+
+fn entrypoint_budget(env: &Env, name: &str, call: impl FnOnce()) {
+    env.budget().reset_default();
+    call();
+    let cpu = env.budget().cpu_instruction_cost();
+    let mem = env.budget().memory_bytes_cost();
+    assert!(
+        cpu > 0 && cpu <= ENTRYPOINT_CPU_CEILING,
+        "entrypoint budget regression for {}: cpu instructions {} exceeds ceiling {}",
+        name,
+        cpu,
+        ENTRYPOINT_CPU_CEILING
+    );
+    assert!(
+        mem > 0 && mem <= ENTRYPOINT_MEM_CEILING,
+        "entrypoint budget regression for {}: memory bytes {} exceeds ceiling {}",
+        name,
+        mem,
+        ENTRYPOINT_MEM_CEILING
+    );
+}
+
+#[test]
+fn test_public_entrypoint_cpu_and_memory_budgets_under_realistic_state() {
+    let t = setup();
+    let id = create_test_market(&t);
+    seed_both_sides(&t, id);
+    let alice = Address::generate(&t.env);
+    let bob = Address::generate(&t.env);
+    fund_user(&t, &alice, 200_0000000);
+    fund_user(&t, &bob, 200_0000000);
+    t.client.place_bet(&alice, &id, &true, &100_0000000_i128);
+    t.client.place_bet(&bob, &id, &false, &100_0000000_i128);
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+
+    entrypoint_budget(&t.env, "get_config", || {
+        t.client.get_config();
+    });
+    entrypoint_budget(&t.env, "get_market", || {
+        t.client.get_market(&id);
+    });
+    entrypoint_budget(&t.env, "create_market", || {
+        t.client.create_market(
+            &t.admin,
+            &String::from_str(&t.env, "Budget baseline market?"),
+            &String::from_str(&t.env, ""),
+            &Category::Science,
+            &3600_u64,
+        );
+    });
+    entrypoint_budget(&t.env, "claim", || {
+        t.client.claim(&alice, &id);
+    });
+}
+
+// ── #799: named constants keep their original values ─────────────────────────
+
+#[test]
+fn named_constants_match_previous_literals() {
+    assert_eq!(RATE_WINDOW_SECS, 3_600);
+    assert_eq!(MIN_MARKET_DURATION, 3_600);
+    assert_eq!(MAX_MARKET_DURATION, 31_536_000);
+    assert_eq!(CHALLENGE_WINDOW, 86_400);
+    assert_eq!(COUNCIL_WINDOW, 259_200);
+    assert_eq!(CANCELLATION_DEADLINE, 604_800);
+    assert_eq!(MIN_BET, 10_000_000);
+    assert_eq!(SUBMITTER_BOND, 100_0000000);
+    assert_eq!(DISPUTER_BOND, 200_0000000);
+    // The submitter's share of a forfeited bond is still exactly half.
+    for bond in [0_i128, 1, 3, DISPUTER_BOND, DISPUTER_BOND + 1] {
+        assert_eq!(bond * SUBMITTER_WIN_SHARE_BPS / BPS_DENOM, bond / 2);
+    }
 }

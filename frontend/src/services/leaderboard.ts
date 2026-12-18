@@ -3,7 +3,10 @@ import { LEADERBOARD_CONTRACT_ID } from "@/config/network";
 import { simulateTransaction, getSimulationSource } from "@/services/soroban";
 import { getDisplayName } from "@/services/referral";
 import * as cache from "@/services/cache";
+import { createLogger } from "@/utils/logger";
 import type { PlayerStats } from "@/types";
+
+const log = createLogger("leaderboard");
 
 // ── Cache keys & TTLs ────────────────────────────────────────────────────────
 
@@ -146,7 +149,7 @@ export async function getTopPlayers(
     cache.set(cacheKey, players, LEADERBOARD_TTL);
     return players;
   } catch (err) {
-    console.error("[iPredict] getTopPlayers error:", err);
+    log.error("getTopPlayers failed", { err });
     return [];
   }
 }

@@ -55,6 +55,7 @@ import {
   RATE_LIMITS_ANONYMOUS,
   type RateLimitConfig,
 } from "../config/rateLimits.js";
+import { canonicalLegacyPath } from "../api/versioning.js";
 export {
   RATE_LIMITS,
   RATE_LIMITS_AUTHENTICATED,
@@ -186,7 +187,15 @@ export function resolveRateLimit(
   url: string,
   limits: Record<string, RateLimitConfig> = RATE_LIMITS,
 ): RateLimitConfig {
-  const path = url.split("?")[0]!;
+  const rawPath = url.split("?")[0]!;
+
+  // 0. Exact match on the path as requested (a table may key a /api/v1 route).
+  const rawKey = `${method} ${rawPath}`;
+  if (limits[rawKey]) return limits[rawKey]!;
+
+  // The table is keyed on the historical unversioned paths; `/api/v1/...` and
+  // its deprecated `/api/...` alias resolve to the same entry (#1175).
+  const path = canonicalLegacyPath(rawPath);
   const key = `${method} ${path}`;
 
   // 1. Exact match.
@@ -389,7 +398,9 @@ export function registerRateLimiter(
         effectiveLimits,
       );
       const id = identity ?? request.ip;
-      const key = `${id}:${request.method}:${request.url.split("?")[0]}`;
+      // One bucket per route whichever spelling is used, so alternating
+      // between /api/v1/... and its deprecated alias cannot double a budget.
+      const key = `${id}:${request.method}:${canonicalLegacyPath(request.url.split("?")[0]!)}`;
 
       // `await` works with both sync (in-memory) and async (Redis) stores.
       const result = await s.increment(key, config.requests, config.window);

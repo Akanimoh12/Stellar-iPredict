@@ -1,5 +1,12 @@
-const CACHE_PREFIX = "ip_";
+import { createLogger } from "@/utils/logger";
+
+const log = createLogger("cache");
+
+export const CACHE_VERSION = 1;
+export const CACHE_PREFIX = `ip_v${CACHE_VERSION}_`;
+export const LEGACY_PREFIX = "ip_";
 const DEFAULT_TTL = 30_000; // 30 seconds
+const SWEEP_INTERVAL_MS = 5 * 60_000;
 
 /**
  * How long we stay in "degraded" mode before re-probing the persistent tier.
@@ -43,6 +50,7 @@ const inflight = new Map<string, Promise<unknown>>();
 let degraded = false;
 let degradedSince = 0;
 let degradedReason: string | null = null;
+let sweepTimer: number | null = null;
 
 /** Snapshot of persistent-tier health — useful in tests and debug overlays. */
 export function getCacheHealth(): {
@@ -73,11 +81,11 @@ function markDegraded(reason: string, err: unknown): void {
   degradedSince = Date.now();
   degradedReason = reason;
   if (first) {
-    console.warn(
-      `[iPredict][cache] persistent tier unavailable (${reason}) — falling back ` +
+    log.warn(
+      `persistent tier unavailable (${reason}) — falling back ` +
         `to the in-memory cache and to the network on a miss. Cached data will ` +
         `not survive a reload until storage recovers.`,
-      err
+      { err }
     );
   }
 }
@@ -86,7 +94,7 @@ function markRecovered(): void {
   if (!degraded) return;
   degraded = false;
   degradedReason = null;
-  console.info("[iPredict][cache] persistent tier recovered");
+  log.info("persistent tier recovered");
 }
 
 /**
@@ -106,6 +114,7 @@ function storage(): Storage | null {
       ls.setItem(PROBE_KEY, "1");
       ls.removeItem(PROBE_KEY);
       markRecovered();
+      scheduleSweep();
       return ls;
     } catch (err) {
       markDegraded("probe-failed", err);
@@ -114,11 +123,56 @@ function storage(): Storage | null {
   }
 
   try {
-    return window.localStorage ?? null;
+    const ls = window.localStorage ?? null;
+    if (ls) scheduleSweep();
+    return ls;
   } catch (err) {
     // Accessing the property itself can throw when site data is blocked.
     markDegraded("access-denied", err);
     return null;
+  }
+}
+
+function scheduleSweep(): void {
+  if (sweepTimer !== null || typeof window === "undefined") return;
+  sweepTimer = window.setInterval(sweepExpired, SWEEP_INTERVAL_MS);
+  sweepExpired();
+}
+
+/**
+ * Remove expired entries from both cache tiers. Scheduled after the first
+ * successful persistent-storage access and exported for explicit cleanup.
+ */
+export function sweepExpired(): void {
+  const now = Date.now();
+  for (const [key, entry] of memory) {
+    if (now > entry.expiry) memory.delete(key);
+  }
+
+  const ls = storage();
+  if (!ls) return;
+
+  try {
+    const expiredKeys: string[] = [];
+    for (let i = 0; i < ls.length; i++) {
+      const key = ls.key(i);
+      if (!key?.startsWith(CACHE_PREFIX)) continue;
+
+      const raw = ls.getItem(key);
+      if (!raw) continue;
+      try {
+        const entry = JSON.parse(raw) as CacheEntry<unknown>;
+        if (typeof entry?.expiry === "number" && now > entry.expiry) {
+          expiredKeys.push(key);
+        }
+      } catch {
+        // Corrupt entries are handled as misses when read; this sweep targets expiry.
+      }
+    }
+
+    for (const key of expiredKeys) ls.removeItem(key);
+  } catch (err) {
+    markDegraded("sweep-failed", err);
   }
 }
 
@@ -131,13 +185,29 @@ function peek<T>(key: string): CacheEntry<T> | null {
   if (!ls) return null;
 
   let raw: string | null = null;
+  const versionedKey = CACHE_PREFIX + key;
   try {
-    raw = ls.getItem(CACHE_PREFIX + key);
+    raw = ls.getItem(versionedKey);
   } catch (err) {
     markDegraded("read-failed", err);
     return null;
   }
-  if (!raw) return null;
+
+  // If not found in current version, check for legacy unversioned entry
+  if (!raw) {
+    const legacyKey = LEGACY_PREFIX + key;
+    try {
+      if (ls.getItem(legacyKey) !== null) {
+        // Outdated unversioned entry found. To prevent broken rehydration from
+        // incompatible schema/type changes, purge the legacy entry and return null
+        // so callers fetch fresh data cleanly.
+        ls.removeItem(legacyKey);
+      }
+    } catch {
+      // Ignore errors during legacy cleanup
+    }
+    return null;
+  }
 
   try {
     const entry = JSON.parse(raw) as CacheEntry<T>;
@@ -159,6 +229,8 @@ function removeFromStorage(key: string): void {
   if (!ls) return;
   try {
     ls.removeItem(CACHE_PREFIX + key);
+    // Also clean up any legacy unversioned key
+    ls.removeItem(LEGACY_PREFIX + key);
   } catch (err) {
     markDegraded("delete-failed", err);
   }
@@ -193,6 +265,8 @@ export function set<T>(key: string, data: T, ttl = DEFAULT_TTL): void {
   if (!ls) return;
   try {
     ls.setItem(CACHE_PREFIX + key, JSON.stringify(entry));
+    // Clean up legacy key if it existed to avoid duplicate storage
+    ls.removeItem(LEGACY_PREFIX + key);
   } catch (err) {
     // Quota exceeded, private mode, or storage disabled mid-session. The
     // memory tier still holds the value, so this is a downgrade, not a failure.
@@ -237,10 +311,7 @@ export async function getOrSet<T>(
     .catch((err: unknown) => {
       const stale = peek<T>(key);
       if (stale) {
-        console.warn(
-          `[iPredict][cache] loader failed for "${key}" — serving stale value`,
-          err
-        );
+        log.warn("loader failed — serving stale value", { key, err });
         return stale.data;
       }
       throw err;
@@ -272,10 +343,81 @@ export function invalidateAll(): void {
     const keysToRemove: string[] = [];
     for (let i = 0; i < ls.length; i++) {
       const key = ls.key(i);
-      if (key?.startsWith(CACHE_PREFIX)) keysToRemove.push(key);
+      if (!key) continue;
+      if (key.startsWith(CACHE_PREFIX)) {
+        keysToRemove.push(key);
+      } else if (
+        key.startsWith(LEGACY_PREFIX) &&
+        !key.startsWith("ip_wallet_")
+      ) {
+        keysToRemove.push(key);
+      }
     }
     keysToRemove.forEach((key) => ls.removeItem(key));
   } catch (err) {
     markDegraded("clear-failed", err);
+  }
+}
+
+/**
+ * Purge any legacy unversioned cache entries from localStorage to free up quota
+ * and prevent incompatible schema rehydration.
+ */
+export function purgeLegacyCache(): void {
+  const ls = storage();
+  if (!ls) return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < ls.length; i++) {
+      const key = ls.key(i);
+      if (
+        key &&
+        key.startsWith(LEGACY_PREFIX) &&
+        !key.startsWith(CACHE_PREFIX) &&
+        !key.startsWith("ip_wallet_")
+      ) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach((key) => ls.removeItem(key));
+  } catch (err) {
+    markDegraded("clear-failed", err);
+  }
+}
+
+/**
+ * Invalidate cached odds, pools, and balances after a successful bet.
+ * Ensures users see updated market odds and spendable balances immediately
+ * without waiting for the 30-second cache TTL to expire.
+ */
+export function invalidateAfterBet(marketId: number, publicKey?: string): void {
+  invalidate("markets");
+  invalidate(`market_${marketId}`);
+  invalidate(`market_${marketId}_bettors`);
+  if (publicKey) {
+    invalidate(`market_${marketId}_bet_${publicKey}`);
+    invalidate(`xlm_balance_${publicKey}`);
+    invalidate(`token_bal_${publicKey}`);
+    invalidate(`lb_stats_${publicKey}`);
+    invalidate(`lb_pts_${publicKey}`);
+  }
+}
+
+/**
+ * Invalidate cached odds, positions, and balances after a successful claim.
+ * Ensures users see updated token/XLM balances and claimed position state
+ * immediately without waiting for the 30-second cache TTL to expire.
+ */
+export function invalidateAfterClaim(marketId: number, publicKey?: string): void {
+  invalidate("markets");
+  invalidate(`market_${marketId}`);
+  invalidate("market_fees");
+  if (publicKey) {
+    invalidate(`market_${marketId}_bet_${publicKey}`);
+    invalidate(`xlm_balance_${publicKey}`);
+    invalidate(`token_bal_${publicKey}`);
+    invalidate(`lb_stats_${publicKey}`);
+    invalidate(`lb_pts_${publicKey}`);
+    invalidate(`lb_rank_${publicKey}`);
   }
 }

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { FiCheck, FiAlertTriangle, FiInfo, FiX } from "react-icons/fi";
+import { t } from "@/i18n";
 
 interface ToastProps {
   message: string;
@@ -50,7 +51,7 @@ export default function Toast({ message, type, onDismiss, duration = 5000 }: Toa
           setTimeout(onDismiss, 300);
         }}
         className="p-1 rounded-lg opacity-60 hover:opacity-100 transition-opacity"
-        aria-label="Dismiss"
+        aria-label={t.ui.dismiss}
       >
         <FiX className="w-4 h-4" />
       </button>

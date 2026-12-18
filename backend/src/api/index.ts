@@ -87,6 +87,38 @@ export const PROTECTED_ROUTES: readonly ProtectedRouteDefinition[] = Object.free
 ]);
 
 /**
+ * Public read routes served under `/api/v1` with a deprecated unversioned
+ * alias under `/api` (#1175), as `[path relative to the prefix, reason]`.
+ * Both spellings are classified from this one list so they cannot drift.
+ */
+const VERSIONED_PUBLIC_READ_ROUTES: readonly (readonly [string, string])[] = [
+  ["/markets", "Public read-only market listings with pagination and filtering for all clients"],
+  ["/markets/resolution-status", "Public read-only market resolution status feed"],
+  ["/markets/search", "Public read-only keyword search over market questions (#1169)"],
+  ["/markets/unmappable", "Public read-only list of markets flagged with unmappable or ambiguous resolution conditions"],
+  ["/markets/:id", "Public read-only market detail view by numeric market identifier"],
+  ["/markets/:id/bets", "Public read-only betting history for a specific prediction market"],
+  ["/markets/:id/odds", "Public read-only calculated odds and probability aggregates for a prediction market"],
+  ["/markets/live", "Public real-time Server-Sent Events (SSE) stream for live market odds and pool updates (#1014)"],
+  ["/markets/:id/live", "Public real-time Server-Sent Events (SSE) stream for single-market live updates (#1014)"],
+  ["/leaderboard", "Public global player ranking and points leaderboard"],
+  ["/stats", "Public platform-wide aggregate statistics (markets, volume, users, bets)"],
+  ["/categories", "Public read-only market categories with open and total market counts (#1174)"],
+];
+
+function versionedPublicRoutes(): PublicRouteDefinition[] {
+  return VERSIONED_PUBLIC_READ_ROUTES.flatMap(([path, reason]): PublicRouteDefinition[] => [
+    { method: "GET", url: `${API_PREFIX}${path}`, auth: "public", reason },
+    {
+      method: "GET",
+      url: `/api${path}`,
+      auth: "public",
+      reason: `Deprecated alias of ${API_PREFIX}${path}, kept until its Sunset date (#1175): ${reason}`,
+    },
+  ]);
+}
+
+/**
  * Explicit registry of intentionally public routes.
  *
  * Each route must include a specific justification (`reason`) documenting why it
@@ -124,54 +156,7 @@ export const PUBLIC_ROUTES: readonly PublicRouteDefinition[] = Object.freeze([
     auth: "public",
     reason: "Public operational status feed consumed by independent status page monitoring",
   },
-  {
-    method: "GET",
-    url: "/api/markets",
-    auth: "public",
-    reason: "Public read-only market listings with pagination and filtering for all clients",
-  },
-  {
-    method: "GET",
-    url: "/api/markets/resolution-status",
-    auth: "public",
-    reason: "Public read-only market resolution status feed",
-  },
-  {
-    method: "GET",
-    url: "/api/markets/unmappable",
-    auth: "public",
-    reason: "Public read-only list of markets flagged with unmappable or ambiguous resolution conditions",
-  },
-  {
-    method: "GET",
-    url: "/api/markets/:id",
-    auth: "public",
-    reason: "Public read-only market detail view by numeric market identifier",
-  },
-  {
-    method: "GET",
-    url: "/api/markets/:id/bets",
-    auth: "public",
-    reason: "Public read-only betting history for a specific prediction market",
-  },
-  {
-    method: "GET",
-    url: "/api/markets/:id/odds",
-    auth: "public",
-    reason: "Public read-only calculated odds and probability aggregates for a prediction market",
-  },
-  {
-    method: "GET",
-    url: "/api/leaderboard",
-    auth: "public",
-    reason: "Public global player ranking and points leaderboard",
-  },
-  {
-    method: "GET",
-    url: "/api/stats",
-    auth: "public",
-    reason: "Public platform-wide aggregate statistics (markets, volume, users, bets)",
-  },
+  ...versionedPublicRoutes(),
   {
     method: "GET",
     url: "/api/v1/profile/:address",
@@ -183,6 +168,18 @@ export const PUBLIC_ROUTES: readonly PublicRouteDefinition[] = Object.freeze([
     url: "/api/v1/profile/:address/bets",
     auth: "public",
     reason: "Public read-only paginated bet history for a Stellar address",
+  },
+  {
+    method: "GET",
+    url: "/api/v1/profile/:address/claimable",
+    auth: "public",
+    reason: "Public read-only claimable positions for a Stellar address, derived from indexed chain data (#1172)",
+  },
+  {
+    method: "GET",
+    url: "/api/v1/profile/:address/referrals",
+    auth: "public",
+    reason: "Public read-only referral count, earnings and referred addresses, mirroring on-chain getters (#1173)",
   },
 ]);
 

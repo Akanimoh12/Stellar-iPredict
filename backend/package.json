@@ -1,6 +1,7 @@
 {
   "name": "ipredict-backend",
   "version": "0.1.0",
+  "license": "Apache-2.0",
   "private": true,
   "description": "Backend API and indexer for iPredict",
   "main": "index.js",
@@ -15,7 +16,8 @@
     "docs:api:check": "tsx scripts/generate-api-reference.ts --check",
     "lint": "tsc --noEmit",
     "test:contract": "vitest run src/api/contract.test.ts src/api/contract-helpers.test.ts src/api/frontend-contract.test.ts",
-    "analyze:slow-queries": "tsx ../scripts/analyze-slow-queries.ts"
+    "analyze:slow-queries": "tsx ../scripts/analyze-slow-queries.ts",
+    "examples:verify": "node examples/verify-examples.mjs"
   },
   "dependencies": {
     "@ipredict/shared": "*",
@@ -27,7 +29,7 @@
     "fastify": "^5.8.5",
     "ioredis": "^5.11.1",
     "pg": "^8.13.1",
-    "zod": "^4.4.3",
+    "zod": "^4.6.5",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1"
   },

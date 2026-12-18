@@ -1,6 +1,7 @@
 import { Pool, types } from "pg";
 import type { BetRow } from "./types.js";
 import type { Queryable } from "./markets.js";
+import { stroopsToXlm, xlmToStroops } from "../lib/amount.js";
 
 // Ensure the pg driver returns NUMERIC as a string rather than parsing it as a lossy JS number
 types.setTypeParser(types.builtins.NUMERIC, (val: string) => val);
@@ -278,4 +279,116 @@ export function seedBets(marketId: number, bets: Bet[]): void {
 /** Clear all stored bets — for test isolation only. */
 export function clearBets(): void {
   store.clear();
+}
+
+// ── Claimable positions (#1172) ───────────────────────────────────────────────
+
+/** Why a position can be claimed. */
+export type ClaimableKind =
+  /** Resolved market, user on the winning side: XLM payout plus win rewards. */
+  | "winnings"
+  /** Resolved market, losing side (or no winners): points and tokens only. */
+  | "rewards"
+  /** Cancelled market: the gross stake is refundable. */
+  | "refund";
+
+export interface ClaimablePosition {
+  market_id: string;
+  question: string;
+  kind: ClaimableKind;
+  /** XLM the claim pays out, 7 decimal places. "0.0000000" for `rewards`. */
+  amount: string;
+  /** When the indexer recorded the resolution or cancellation. */
+  resolved_at: Date | null;
+}
+
+/** Upper bound on positions returned; a user has one position per market. */
+export const MAX_CLAIMABLE_POSITIONS = 500;
+
+interface ClaimableRow {
+  market_id: string;
+  question: string;
+  net_amount: string;
+  gross_amount: string;
+  is_yes: boolean;
+  outcome: boolean | null;
+  cancelled: boolean;
+  total_yes: string;
+  total_no: string;
+  resolved_at: Date | null;
+}
+
+/**
+ * Payout for a winning position, exactly as the contract computes it in
+ * `winner_payout`: `net * total_pool / winning_side`, integer division in
+ * stroops. Returns 0 when the winning side is empty (the pool was swept).
+ */
+export function winnerPayoutStroops(net: bigint, totalPool: bigint, winningSide: bigint): bigint {
+  if (winningSide <= 0n) return 0n;
+  return (net * totalPool) / winningSide;
+}
+
+/** Classify one row and price it with the contract's rules. */
+export function toClaimablePosition(row: ClaimableRow): ClaimablePosition {
+  const base = { market_id: String(row.market_id), question: row.question, resolved_at: row.resolved_at };
+
+  if (row.cancelled) {
+    // cancel_refund returns the gross stake (fees included).
+    return { ...base, kind: "refund", amount: stroopsToXlm(xlmToStroops(row.gross_amount)) };
+  }
+
+  const yes = xlmToStroops(row.total_yes);
+  const no = xlmToStroops(row.total_no);
+  const winningSide = row.outcome ? yes : no;
+  const isWinner = row.outcome !== null && row.is_yes === row.outcome;
+
+  if (isWinner && winningSide > 0n) {
+    const payout = winnerPayoutStroops(xlmToStroops(row.net_amount), yes + no, winningSide);
+    return { ...base, kind: "winnings", amount: stroopsToXlm(payout) };
+  }
+  return { ...base, kind: "rewards", amount: stroopsToXlm(0n) };
+}
+
+/**
+ * Positions a user can still claim: their unclaimed bets on resolved markets,
+ * and their stakes on cancelled markets. A position drops out as soon as the
+ * indexer marks the bet `claimed`.
+ *
+ * Newest resolution first. The resolution time comes from the indexed
+ * `market_resolved` / `market_cancelled` event, falling back to the market's
+ * `updated_at` once that event has been archived.
+ */
+export async function getClaimableBets(
+  db: Queryable,
+  bettor: string,
+): Promise<ClaimablePosition[]> {
+  const { rows } = await db.query<ClaimableRow>(
+    `SELECT b.market_id::text AS market_id,
+            m.question,
+            b.net_amount,
+            b.gross_amount,
+            b.is_yes,
+            m.outcome,
+            m.cancelled,
+            m.total_yes,
+            m.total_no,
+            COALESCE(settled.created_at, m.updated_at) AS resolved_at
+       FROM bets b
+       JOIN markets m ON m.id = b.market_id
+       LEFT JOIN LATERAL (
+         SELECT e.created_at
+           FROM events e
+          WHERE e.market_id = m.id
+            AND e.event_type IN ('market_resolved', 'market_cancelled')
+          ORDER BY e.ledger_seq DESC
+          LIMIT 1
+       ) settled ON TRUE
+      WHERE b.bettor = $1
+        AND b.claimed = FALSE
+        AND (m.resolved = TRUE OR m.cancelled = TRUE)
+      ORDER BY resolved_at DESC NULLS LAST, b.market_id DESC
+      LIMIT $2`,
+    [bettor, MAX_CLAIMABLE_POSITIONS],
+  );
+  return rows.map(toClaimablePosition);
 }

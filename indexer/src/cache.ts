@@ -41,6 +41,14 @@ function betsKey(marketId: number | string): string {
   return `${NS}:bets:${marketId}`;
 }
 
+function categoriesKey(): string {
+  return `${NS}:categories:all`;
+}
+
+function claimableKey(address: string): string {
+  return `${NS}:claimable:${address}`;
+}
+
 // ---------------------------------------------------------------------------
 // Domain helpers
 // ---------------------------------------------------------------------------
@@ -55,6 +63,7 @@ function betsKey(marketId: number | string): string {
  */
 export async function invalidateOnMarketCreated(redis: RedisClient): Promise<void> {
   await redis.del(marketsAllKey(), marketsActiveKey());
+  await invalidateCategories(redis);
 }
 
 /**
@@ -90,6 +99,7 @@ export async function invalidateOnMarketResolved(
     betsKey(marketId),
     leaderboardKey(),
   );
+  await invalidateCategories(redis);
 }
 
 /**
@@ -106,6 +116,25 @@ export async function invalidateOnMarketCancelled(
     marketsAllKey(),
     marketsActiveKey(),
   );
+  await invalidateCategories(redis);
+}
+
+/**
+ * Invalidate the category list with its open/total market counts (#1174).
+ * Every market created, resolved or cancelled moves those counts.
+ */
+export async function invalidateCategories(redis: RedisClient): Promise<void> {
+  await redis.del(categoriesKey());
+}
+
+/**
+ * Invalidate a user's claimable positions (#1172) after a claim event, so the
+ * claim banner disappears on the next read instead of after the cache TTL.
+ *
+ * Event: `reward_claimed`
+ */
+export async function invalidateClaimable(redis: RedisClient, address: string): Promise<void> {
+  await redis.del(claimableKey(address));
 }
 
 // ---------------------------------------------------------------------------

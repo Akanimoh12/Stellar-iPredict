@@ -15,12 +15,46 @@ vi.mock("@/services/market", () => ({
   placeBet: vi.fn(),
 }));
 
+vi.mock("@/services/soroban", () => ({
+  resumeTransaction: vi.fn(),
+}));
+
 import { placeBet } from "@/services/market";
+import { resumeTransaction } from "@/services/soroban";
 import { useWallet } from "@/hooks/useWallet";
 
 describe("useBet", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
+    vi.mocked(useWallet).mockReturnValue({
+      publicKey: "GTEST123...",
+      signTransaction: vi.fn().mockResolvedValue("signed_xdr"),
+      walletType: null,
+      connected: true,
+      connecting: false,
+      error: null,
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    });
+  });
+
+  it("resumes a persisted pending bet after a reload", async () => {
+    window.localStorage.setItem("ipredict.pending-bet.v1", JSON.stringify({
+      hash: "pending-hash",
+      marketId: 22,
+      publicKey: "GTEST123...",
+    }));
+    vi.mocked(resumeTransaction).mockResolvedValue({ success: true, hash: "pending-hash" });
+
+    const { result } = renderHook(() => useBet());
+
+    await waitFor(() => {
+      expect(resumeTransaction).toHaveBeenCalledWith("pending-hash");
+      expect(result.current.stage).toBe("confirmed");
+      expect(result.current.result).toEqual({ success: true, hash: "pending-hash" });
+      expect(window.localStorage.getItem("ipredict.pending-bet.v1")).toBeNull();
+    });
   });
 
   it("should initialize with idle state", () => {
@@ -35,8 +69,7 @@ describe("useBet", () => {
   it("should handle successful bet submission", async () => {
     const mockResult: TransactionResult = {
       success: true,
-      txHash: "tx123",
-      timestamp: Date.now(),
+      hash: "tx123",
     };
 
     vi.mocked(placeBet).mockResolvedValue(mockResult);
@@ -117,7 +150,7 @@ describe("useBet", () => {
 
   it("should cycle through transaction stages", async () => {
     const stages: string[] = [];
-    const mockResult: TransactionResult = { success: true, txHash: "tx123" };
+    const mockResult: TransactionResult = { success: true, hash: "tx123" };
 
     vi.mocked(placeBet).mockResolvedValue(mockResult);
 
@@ -135,7 +168,7 @@ describe("useBet", () => {
   });
 
   it("should reset state on reset()", async () => {
-    const mockResult: TransactionResult = { success: true, txHash: "tx123" };
+    const mockResult: TransactionResult = { success: true, hash: "tx123" };
     vi.mocked(placeBet).mockResolvedValue(mockResult);
 
     const { result } = renderHook(() => useBet());
@@ -177,7 +210,7 @@ describe("useBet", () => {
   });
 
   it("should pass correct parameters to placeBet", async () => {
-    const mockResult: TransactionResult = { success: true, txHash: "tx123" };
+    const mockResult: TransactionResult = { success: true, hash: "tx123" };
     vi.mocked(placeBet).mockResolvedValue(mockResult);
 
     const { result } = renderHook(() => useBet());
@@ -191,6 +224,7 @@ describe("useBet", () => {
       42,
       false,
       50.5,
+      expect.any(Function),
       expect.any(Function)
     );
   });

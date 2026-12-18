@@ -432,6 +432,40 @@ export const referralRegisteredPayloadSchema = schema((value: unknown) => {
 export type ReferralRegisteredPayload = Infer<typeof referralRegisteredPayloadSchema>;
 
 /**
+ * `referral:credited` from the referral registry's `credit` (#1173):
+ * `(user, referrer: Option<Address>, amount: i128)`. `referrer` is null when
+ * the user has none, or when paying would exceed the earnings cap; the fee then
+ * goes back to the market and the referrer's earnings do not change.
+ */
+export const referralCreditedPayloadSchema = schema((value: unknown) => {
+  let candidate: any = value;
+  if (Array.isArray(value)) {
+    candidate = { user: value[0], referrer: value[1], amount: value[2] };
+  }
+
+  if (candidate === null || typeof candidate !== "object") {
+    throw new ZodValidationError("referral_credited payload must be an object or tuple");
+  }
+
+  const user = candidate.user;
+  if (typeof user !== "string" || !STELLAR_ADDRESS.test(user)) {
+    throw new ZodValidationError("user must be a valid Stellar address");
+  }
+
+  let referrer: string | null = null;
+  if (candidate.referrer !== undefined && candidate.referrer !== null) {
+    if (typeof candidate.referrer !== "string" || !STELLAR_ADDRESS.test(candidate.referrer)) {
+      throw new ZodValidationError("referrer must be a valid Stellar address");
+    }
+    referrer = candidate.referrer;
+  }
+
+  return { user, referrer, amount: parseBetAmount(candidate.amount, "amount") };
+});
+
+export type ReferralCreditedPayload = Infer<typeof referralCreditedPayloadSchema>;
+
+/**
  * Authoritative registry for event payload validation.
  *
  * Named schema exports remain available for compatibility, while new callers
@@ -445,6 +479,7 @@ export const eventPayloadSchemas = Object.freeze({
   bet_placed: betPlacedPayloadSchema,
   referral_reward: referralRewardPayloadSchema,
   referral_registered: referralRegisteredPayloadSchema,
+  referral_credited: referralCreditedPayloadSchema,
 });
 
 export type EventPayloadSchemaName = keyof typeof eventPayloadSchemas;

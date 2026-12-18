@@ -1,9 +1,15 @@
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 
+import type { Redis } from "ioredis";
+
 import { pool } from "../db/pool.js";
-import { getBetsByBettor, getBetsByBettorPaginated } from "../db/bets.js";
+import { getBetsByBettor, getBetsByBettorPaginated, getClaimableBets } from "../db/bets.js";
+import { getReferralStats } from "../db/referrals.js";
+import type { Queryable } from "../db/markets.js";
 import { cacheControlNoStore } from "../cache/cacheControl.js";
+import { getOrSet } from "../cache/cacheAside.js";
+import { claimableKey, CACHE_TTLS } from "../cache/cacheKeys.js";
 import { MAX_PAGINATION_LIMIT, MAX_PAGINATION_OFFSET } from "../lib/pagination.js";
 import { badRequest } from "../lib/errors.js";
 import { INVALID_ADDRESS_MESSAGE, isValidAddress, normalizeAddress } from "../lib/address.js";
@@ -52,9 +58,201 @@ function normalizeRequestAddress(address: string): string {
   return normalizeAddress(address);
 }
 
+const referralsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(MAX_PAGINATION_LIMIT).default(20),
+});
+
+const userDataCacheHeader = {
+  "Cache-Control": {
+    type: "string",
+    description: "Always no-store: user-specific data must never sit in a shared cache.",
+    example: "no-store, no-cache, must-revalidate, private",
+  },
+} as const;
+
+/** Redis decorated onto the root instance by buildServer, when configured. */
+function redisFrom(server: FastifyInstance): Redis | undefined {
+  return server.hasDecorator("redis")
+    ? ((server as unknown as { redis?: Redis }).redis ?? undefined)
+    : undefined;
+}
+
 // Paths are relative to the API prefix applied by the route index — see
 // `registerApiRoutes` in ./index.ts.
 export const profileRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
+  const redis = redisFrom(server);
+  // The pool buildServer was given, as the oracle routes use; the module pool
+  // otherwise.
+  const decoratedPool = server.hasDecorator("pool")
+    ? (server as unknown as { pool?: Queryable | null }).pool
+    : undefined;
+  const db: Queryable = decoratedPool ?? pool;
+
+  // ── GET /api/v1/profile/:address/claimable (#1172) ─────────────────────────
+  server.get<{ Params: { address: string } }>(
+    "/profile/:address/claimable",
+    {
+      schema: {
+        summary: "Positions a user can still claim",
+        description:
+          "Unclaimed bets on resolved markets and refundable stakes on cancelled markets, newest " +
+          "resolution first. `kind` is `winnings` (XLM payout, computed as the contract does), " +
+          "`rewards` (losing side: points and tokens only, amount 0) or `refund` (cancelled market: " +
+          "the gross stake). A position disappears once its claim event is indexed. Cached per " +
+          `address for up to ${CACHE_TTLS.claimable}s server-side and evicted by the indexer on claim ` +
+          "events; the HTTP response itself is never cacheable.",
+        tags: ["markets"],
+        params: {
+          type: "object",
+          additionalProperties: false,
+          properties: { address: { type: "string", description: "A Stellar public key." } },
+          required: ["address"],
+        },
+        response: {
+          200: {
+            type: "object",
+            additionalProperties: false,
+            headers: userDataCacheHeader,
+            properties: {
+              claimable: {
+                type: "array",
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: {
+                    market_id: { type: "string" },
+                    question: { type: "string" },
+                    kind: { type: "string", enum: ["winnings", "rewards", "refund"] },
+                    amount: { type: "string", description: "XLM, 7 decimal places." },
+                    resolved_at: { type: ["string", "null"], format: "date-time" },
+                  },
+                  required: ["market_id", "question", "kind", "amount", "resolved_at"],
+                },
+              },
+              total: { type: "number" },
+            },
+            required: ["claimable", "total"],
+          },
+          400: badRequestResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      reply.header("Cache-Control", cacheControlNoStore());
+      const address = normalizeRequestAddress(request.params.address);
+
+      try {
+        const loader = async () => {
+          const claimable = await getClaimableBets(db, address);
+          return { claimable, total: claimable.length };
+        };
+        const body = redis
+          ? await getOrSet(redis, claimableKey(address), CACHE_TTLS.claimable, loader)
+          : await loader();
+        return reply.status(200).send(body);
+      } catch (error) {
+        server.log.error(error);
+        return reply.status(500).send({
+          error: "Internal Server Error",
+          message: "Failed to fetch claimable positions",
+        });
+      }
+    },
+  );
+
+  // ── GET /api/v1/profile/:address/referrals (#1173) ─────────────────────────
+  server.get<{ Params: { address: string }; Querystring: { page?: number; limit?: number } }>(
+    "/profile/:address/referrals",
+    {
+      schema: {
+        summary: "A user's referral count, earnings and referred addresses",
+        description:
+          "Indexed referral stats. `referralCount` matches the referral registry's " +
+          "`get_referral_count` and `totalEarningsStroops` matches `get_earnings`; `totalEarnings` " +
+          "is the same amount in XLM. `referrals` is a page of referred addresses, newest first, " +
+          "with the time the indexer recorded each registration.",
+        tags: ["markets"],
+        params: {
+          type: "object",
+          additionalProperties: false,
+          properties: { address: { type: "string", description: "A Stellar public key." } },
+          required: ["address"],
+        },
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            page: { type: "integer", minimum: 1, default: 1 },
+            limit: { type: "integer", minimum: 1, maximum: MAX_PAGINATION_LIMIT, default: 20 },
+          },
+        },
+        response: {
+          200: {
+            type: "object",
+            additionalProperties: false,
+            headers: userDataCacheHeader,
+            properties: {
+              referralCount: { type: "number" },
+              totalEarnings: { type: "string", description: "XLM, 7 decimal places." },
+              totalEarningsStroops: { type: "string", description: "Stroops, as get_earnings returns." },
+              referrals: {
+                type: "array",
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: {
+                    address: { type: "string" },
+                    joined_at: { type: "string", format: "date-time" },
+                  },
+                  required: ["address", "joined_at"],
+                },
+              },
+              page: { type: "number" },
+              limit: { type: "number" },
+              totalPages: { type: "number" },
+            },
+            required: [
+              "referralCount",
+              "totalEarnings",
+              "totalEarningsStroops",
+              "referrals",
+              "page",
+              "limit",
+              "totalPages",
+            ],
+          },
+          400: badRequestResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      reply.header("Cache-Control", cacheControlNoStore());
+      const address = normalizeRequestAddress(request.params.address);
+
+      const parsedQuery = referralsQuerySchema.safeParse(request.query);
+      if (!parsedQuery.success) {
+        throw badRequest("Invalid pagination parameters");
+      }
+      const { page, limit } = parsedQuery.data;
+      if ((page - 1) * limit > MAX_PAGINATION_OFFSET) {
+        throw badRequest(
+          `Requested page produces offset ${(page - 1) * limit}, above the maximum ${MAX_PAGINATION_OFFSET}.`,
+        );
+      }
+
+      try {
+        return reply.status(200).send(await getReferralStats(db, address, page, limit));
+      } catch (error) {
+        server.log.error(error);
+        return reply.status(500).send({
+          error: "Internal Server Error",
+          message: "Failed to fetch referral stats",
+        });
+      }
+    },
+  );
+
   server.get<{ Params: { address: string }; Querystring: { page?: number; limit?: number } }>(
     "/profile/:address/bets",
     {

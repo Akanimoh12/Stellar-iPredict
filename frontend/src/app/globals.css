@@ -19,7 +19,7 @@
 
   /* Accent colors */
   --color-accent-green: #22c55e;
-  --color-accent-red: #ef4444;
+  --color-accent-red: #f87171;
   --color-accent-yellow: #eab308;
 
   /* Surface colors */
@@ -42,6 +42,15 @@
   body {
     @apply bg-surface text-slate-100 antialiased;
     font-family: var(--font-sans);
+  }
+
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-primary-400);
+    outline-offset: 3px;
+  }
+
+  :where(a, button, input, select, textarea, [tabindex]):focus:not(:focus-visible) {
+    outline: none;
   }
 
   h1,

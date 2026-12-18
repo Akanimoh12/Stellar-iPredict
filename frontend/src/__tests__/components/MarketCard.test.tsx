@@ -89,6 +89,7 @@ describe("MarketCard", () => {
     // Text is split across elements: "YES " + "63" + "%"
     expect(screen.getByText(/63/)).toBeInTheDocument();
     expect(screen.getByText(/37/)).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Market odds: YES 63%, NO 37%" })).toBeInTheDocument();
   });
 
   it("shows bet count", () => {

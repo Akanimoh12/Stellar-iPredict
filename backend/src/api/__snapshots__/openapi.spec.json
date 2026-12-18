@@ -47,6 +47,75 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/categories": {
+      "get": {
+        "deprecated": true,
+        "description": "Every market category with the number of open markets (not resolved, not cancelled, end time in the future) and the total number of indexed markets. Categories from the contract's category set are always listed, with zero counts when they have no markets; any other category found on an indexed market is appended.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "categories": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "openMarkets": {
+                            "type": "number"
+                          },
+                          "totalMarkets": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "openMarkets",
+                          "totalMarkets"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "categories"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response",
+            "headers": {
+              "Cache-Control": {
+                "description": "Public, max-age=300 (mirrors the server-side cache).",
+                "schema": {
+                  "example": "public, max-age=300, stale-while-revalidate=300",
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong ETag for conditional GET (RFC 7232).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified"
+          }
+        },
+        "summary": "Market categories with open and total market counts",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
     "/api/docs": {
       "get": {
         "responses": {
@@ -78,6 +147,7 @@
     },
     "/api/leaderboard": {
       "get": {
+        "deprecated": true,
         "description": "Returns a paginated leaderboard of top players by points or bet count. This is aggregate, non-user-specific data safe for shared caches.",
         "parameters": [
           {
@@ -193,6 +263,7 @@
     },
     "/api/markets": {
       "get": {
+        "deprecated": true,
         "parameters": [
           {
             "description": "Filter markets by status",
@@ -421,8 +492,31 @@
         ]
       }
     },
+    "/api/markets/live": {
+      "get": {
+        "deprecated": true,
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Server-Sent Events event stream",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Server-Sent Events event stream"
+          }
+        },
+        "summary": "Live Server-Sent Events stream for all market odds and pool updates",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
     "/api/markets/resolution-status": {
       "get": {
+        "deprecated": true,
         "responses": {
           "200": {
             "content": {
@@ -482,8 +576,192 @@
         ]
       }
     },
+    "/api/markets/search": {
+      "get": {
+        "deprecated": true,
+        "description": "Full-text search over market questions, ranked by relevance. Returns the same market shape as the list endpoint.",
+        "parameters": [
+          {
+            "description": "Search keywords. Required, non-empty, and at most 100 characters after trimming.",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page number (1-indexed). (page - 1) × limit must not exceed 10000; use cursor-based pagination for deeper results.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Results per page (maximum 100)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "limit": {
+                      "type": "number"
+                    },
+                    "markets": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bet_count": {
+                            "type": "number"
+                          },
+                          "cancelled": {
+                            "type": "boolean"
+                          },
+                          "category": {
+                            "type": "string"
+                          },
+                          "created_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "creator": {
+                            "type": "string"
+                          },
+                          "end_time": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "number"
+                          },
+                          "image_url": {
+                            "type": [
+                              "null",
+                              "string"
+                            ]
+                          },
+                          "outcome": {
+                            "type": [
+                              "null",
+                              "boolean"
+                            ]
+                          },
+                          "question": {
+                            "type": "string"
+                          },
+                          "resolved": {
+                            "type": "boolean"
+                          },
+                          "total_no": {
+                            "type": "string"
+                          },
+                          "total_yes": {
+                            "type": "string"
+                          },
+                          "updated_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "question",
+                          "image_url",
+                          "category",
+                          "end_time",
+                          "total_yes",
+                          "total_no",
+                          "resolved",
+                          "outcome",
+                          "cancelled",
+                          "creator",
+                          "bet_count",
+                          "created_at",
+                          "updated_at"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "page": {
+                      "type": "number"
+                    },
+                    "total": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "markets",
+                    "total",
+                    "page",
+                    "limit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Search markets by keyword in the question text",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
     "/api/markets/unmappable": {
       "get": {
+        "deprecated": true,
         "description": "Candidate set for the oracle's mappability sweep (#745). The backend does not know which markets an adapter can query, so it returns open, un-cancelled markets ordered by end_time ascending. Markets already past end_time lead the list: they are the ones holding stakes with no resolution path.",
         "responses": {
           "200": {
@@ -556,6 +834,7 @@
     },
     "/api/markets/{id}": {
       "get": {
+        "deprecated": true,
         "parameters": [
           {
             "description": "Positive integer market id",
@@ -737,6 +1016,7 @@
     },
     "/api/markets/{id}/bets": {
       "get": {
+        "deprecated": true,
         "parameters": [
           {
             "description": "Page number (1-indexed). (page - 1) × limit must not exceed 10000; use cursor-based pagination for deeper results.",
@@ -930,8 +1210,41 @@
         ]
       }
     },
+    "/api/markets/{id}/live": {
+      "get": {
+        "deprecated": true,
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Server-Sent Events event stream",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Server-Sent Events event stream"
+          }
+        },
+        "summary": "Live Server-Sent Events stream for a specific market",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
     "/api/markets/{id}/odds": {
       "get": {
+        "deprecated": true,
         "parameters": [
           {
             "description": "Positive integer market id",
@@ -1296,6 +1609,7 @@
     },
     "/api/stats": {
       "get": {
+        "deprecated": true,
         "responses": {
           "200": {
             "content": {
@@ -1335,6 +1649,1320 @@
         "summary": "Platform-wide aggregate stats",
         "tags": [
           "stats"
+        ]
+      }
+    },
+    "/api/v1/categories": {
+      "get": {
+        "description": "Every market category with the number of open markets (not resolved, not cancelled, end time in the future) and the total number of indexed markets. Categories from the contract's category set are always listed, with zero counts when they have no markets; any other category found on an indexed market is appended.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "categories": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "openMarkets": {
+                            "type": "number"
+                          },
+                          "totalMarkets": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "openMarkets",
+                          "totalMarkets"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "categories"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response",
+            "headers": {
+              "Cache-Control": {
+                "description": "Public, max-age=300 (mirrors the server-side cache).",
+                "schema": {
+                  "example": "public, max-age=300, stale-while-revalidate=300",
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong ETag for conditional GET (RFC 7232).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified"
+          }
+        },
+        "summary": "Market categories with open and total market counts",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
+    "/api/v1/leaderboard": {
+      "get": {
+        "description": "Returns a paginated leaderboard of top players by points or bet count. This is aggregate, non-user-specific data safe for shared caches.",
+        "parameters": [
+          {
+            "description": "Pagination offset (maximum 10000; use cursor-based pagination for deeper results)",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page size (maximum 100)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Sort field",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "enum": [
+                "points",
+                "bets"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "players": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "total": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "players",
+                    "total"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response",
+            "headers": {
+              "Cache-Control": {
+                "description": "Cache directives. max-age mirrors the server-side Redis TTL (60s).",
+                "schema": {
+                  "example": "public, max-age=60, stale-while-revalidate=60",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified — ETag matched"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "issues": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Leaderboard rankings",
+        "tags": [
+          "leaderboard"
+        ]
+      }
+    },
+    "/api/v1/markets": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Filter markets by status",
+            "in": "query",
+            "name": "filter",
+            "required": false,
+            "schema": {
+              "enum": [
+                "active",
+                "resolved",
+                "ended",
+                "cancelled",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter by market category. Accepts: Crypto, Sports, Politics, Entertainment, Science. Case-insensitive and whitespace-trimming.",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort order",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "enum": [
+                "newest",
+                "volume",
+                "ending_soon",
+                "bettors"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page number (1-indexed). (page - 1) × limit must not exceed 10000; use cursor-based pagination for deeper results.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Results per page (maximum 100)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "limit": {
+                      "type": "number"
+                    },
+                    "markets": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bet_count": {
+                            "type": "number"
+                          },
+                          "cancelled": {
+                            "type": "boolean"
+                          },
+                          "category": {
+                            "type": "string"
+                          },
+                          "created_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "creator": {
+                            "type": "string"
+                          },
+                          "end_time": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "number"
+                          },
+                          "image_url": {
+                            "type": [
+                              "null",
+                              "string"
+                            ]
+                          },
+                          "outcome": {
+                            "type": [
+                              "null",
+                              "boolean"
+                            ]
+                          },
+                          "question": {
+                            "type": "string"
+                          },
+                          "resolved": {
+                            "type": "boolean"
+                          },
+                          "total_no": {
+                            "type": "string"
+                          },
+                          "total_yes": {
+                            "type": "string"
+                          },
+                          "updated_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "question",
+                          "image_url",
+                          "category",
+                          "end_time",
+                          "total_yes",
+                          "total_no",
+                          "resolved",
+                          "outcome",
+                          "cancelled",
+                          "creator",
+                          "bet_count",
+                          "created_at",
+                          "updated_at"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "page": {
+                      "type": "number"
+                    },
+                    "total": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "markets",
+                    "total",
+                    "page",
+                    "limit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response",
+            "headers": {
+              "Cache-Control": {
+                "description": "Cache directives. `max-age` mirrors the server-side Redis TTL. Varies by filter: `active` filter → 15s, default → 30s.",
+                "schema": {
+                  "example": "public, max-age=30, stale-while-revalidate=30",
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong ETag for conditional GET (RFC 7232).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "List markets with filtering, sorting and pagination",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
+    "/api/v1/markets/live": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Server-Sent Events event stream",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Server-Sent Events event stream"
+          }
+        },
+        "summary": "Live Server-Sent Events stream for all market odds and pool updates",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
+    "/api/v1/markets/resolution-status": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checkedAt": {
+                      "type": "string"
+                    },
+                    "delayedMarketIds": {
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    },
+                    "graceSeconds": {
+                      "type": "number"
+                    },
+                    "oldestOverdueSeconds": {
+                      "type": [
+                        "null",
+                        "number"
+                      ]
+                    },
+                    "overdueMarkets": {
+                      "type": "number"
+                    },
+                    "status": {
+                      "description": "on_time: resolutions current. delayed: some markets overdue. stalled: overdue for a long time — assume an outage.",
+                      "enum": [
+                        "on_time",
+                        "delayed",
+                        "stalled"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "overdueMarkets",
+                    "oldestOverdueSeconds",
+                    "delayedMarketIds",
+                    "graceSeconds",
+                    "checkedAt"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Whether market resolution is currently delayed",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
+    "/api/v1/markets/search": {
+      "get": {
+        "description": "Full-text search over market questions, ranked by relevance. Returns the same market shape as the list endpoint.",
+        "parameters": [
+          {
+            "description": "Search keywords. Required, non-empty, and at most 100 characters after trimming.",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page number (1-indexed). (page - 1) × limit must not exceed 10000; use cursor-based pagination for deeper results.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Results per page (maximum 100)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "limit": {
+                      "type": "number"
+                    },
+                    "markets": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bet_count": {
+                            "type": "number"
+                          },
+                          "cancelled": {
+                            "type": "boolean"
+                          },
+                          "category": {
+                            "type": "string"
+                          },
+                          "created_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "creator": {
+                            "type": "string"
+                          },
+                          "end_time": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "number"
+                          },
+                          "image_url": {
+                            "type": [
+                              "null",
+                              "string"
+                            ]
+                          },
+                          "outcome": {
+                            "type": [
+                              "null",
+                              "boolean"
+                            ]
+                          },
+                          "question": {
+                            "type": "string"
+                          },
+                          "resolved": {
+                            "type": "boolean"
+                          },
+                          "total_no": {
+                            "type": "string"
+                          },
+                          "total_yes": {
+                            "type": "string"
+                          },
+                          "updated_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "question",
+                          "image_url",
+                          "category",
+                          "end_time",
+                          "total_yes",
+                          "total_no",
+                          "resolved",
+                          "outcome",
+                          "cancelled",
+                          "creator",
+                          "bet_count",
+                          "created_at",
+                          "updated_at"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "page": {
+                      "type": "number"
+                    },
+                    "total": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "markets",
+                    "total",
+                    "page",
+                    "limit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Search markets by keyword in the question text",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
+    "/api/v1/markets/unmappable": {
+      "get": {
+        "description": "Candidate set for the oracle's mappability sweep (#745). The backend does not know which markets an adapter can query, so it returns open, un-cancelled markets ordered by end_time ascending. Markets already past end_time lead the list: they are the ones holding stakes with no resolution path.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "candidates": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "category": {
+                            "type": "string"
+                          },
+                          "end_time": {
+                            "description": "Epoch seconds",
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "question": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "question",
+                          "category",
+                          "end_time"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "checked": {
+                      "description": "Candidates returned",
+                      "type": "number"
+                    },
+                    "checkedAt": {
+                      "type": "string"
+                    },
+                    "includePastExpiry": {
+                      "type": "boolean"
+                    },
+                    "windowSeconds": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "candidates",
+                    "checked",
+                    "windowSeconds",
+                    "includePastExpiry",
+                    "checkedAt"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Open markets that may be unresolvable, soonest to expire first",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
+    "/api/v1/markets/{id}": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Positive integer market id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "bet_count": {
+                      "type": "number"
+                    },
+                    "cancelled": {
+                      "type": "boolean"
+                    },
+                    "category": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "creator": {
+                      "type": "string"
+                    },
+                    "end_time": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "number"
+                    },
+                    "image_url": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "outcome": {
+                      "type": [
+                        "null",
+                        "boolean"
+                      ]
+                    },
+                    "question": {
+                      "type": "string"
+                    },
+                    "resolved": {
+                      "type": "boolean"
+                    },
+                    "total_no": {
+                      "type": "string"
+                    },
+                    "total_yes": {
+                      "type": "string"
+                    },
+                    "updated_at": {
+                      "format": "date-time",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "question",
+                    "image_url",
+                    "category",
+                    "end_time",
+                    "total_yes",
+                    "total_no",
+                    "resolved",
+                    "outcome",
+                    "cancelled",
+                    "creator",
+                    "bet_count",
+                    "created_at",
+                    "updated_at"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response",
+            "headers": {
+              "Cache-Control": {
+                "description": "Cache directives for this response. `max-age` mirrors the server-side Redis market-detail TTL (30s).",
+                "schema": {
+                  "example": "public, max-age=30, stale-while-revalidate=30",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Get details of a market from its ID",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
+    "/api/v1/markets/{id}/bets": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Page number (1-indexed). (page - 1) × limit must not exceed 10000; use cursor-based pagination for deeper results.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Results per page (maximum 100)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Positive integer market id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "bets": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bettor": {
+                            "type": "string"
+                          },
+                          "claimed": {
+                            "type": "boolean"
+                          },
+                          "created_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "gross_amount": {
+                            "type": "string"
+                          },
+                          "is_yes": {
+                            "type": "boolean"
+                          },
+                          "market_id": {
+                            "type": "string"
+                          },
+                          "net_amount": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "market_id",
+                          "bettor",
+                          "net_amount",
+                          "gross_amount",
+                          "is_yes",
+                          "claimed",
+                          "created_at"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "limit": {
+                      "type": "number"
+                    },
+                    "page": {
+                      "type": "number"
+                    },
+                    "total": {
+                      "type": "number"
+                    },
+                    "totalPages": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "bets",
+                    "total",
+                    "page",
+                    "limit",
+                    "totalPages"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response",
+            "headers": {
+              "Cache-Control": {
+                "description": "Cache directives for this response. `max-age` mirrors the server-side Redis bets TTL (30s). Public blockchain data; safe for shared caches.",
+                "schema": {
+                  "example": "public, max-age=30, stale-while-revalidate=30",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "List bets for a market, paginated",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
+    "/api/v1/markets/{id}/live": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Server-Sent Events event stream",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Server-Sent Events event stream"
+          }
+        },
+        "summary": "Live Server-Sent Events stream for a specific market",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
+    "/api/v1/markets/{id}/odds": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Positive integer market id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "implied_probability": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "no": {
+                          "type": "number"
+                        },
+                        "yes": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "yes",
+                        "no"
+                      ],
+                      "type": "object"
+                    },
+                    "market_id": {
+                      "type": "number"
+                    },
+                    "no_odds": {
+                      "type": "number"
+                    },
+                    "total_no": {
+                      "type": "string"
+                    },
+                    "total_pool": {
+                      "type": "string"
+                    },
+                    "total_yes": {
+                      "type": "string"
+                    },
+                    "yes_odds": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "market_id",
+                    "total_yes",
+                    "total_no",
+                    "total_pool",
+                    "yes_odds",
+                    "no_odds",
+                    "implied_probability"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response",
+            "headers": {
+              "Cache-Control": {
+                "description": "Cache directives for this response. `max-age` mirrors the server-side Redis odds TTL (30s).",
+                "schema": {
+                  "example": "public, max-age=30, stale-while-revalidate=30",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "error": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Get derived odds and implied probabilities for a market",
+        "tags": [
+          "markets"
         ]
       }
     },
@@ -1901,6 +3529,394 @@
         "summary": "Get a user's paginated bet history",
         "tags": [
           "markets"
+        ]
+      }
+    },
+    "/api/v1/profile/{address}/claimable": {
+      "get": {
+        "description": "Unclaimed bets on resolved markets and refundable stakes on cancelled markets, newest resolution first. `kind` is `winnings` (XLM payout, computed as the contract does), `rewards` (losing side: points and tokens only, amount 0) or `refund` (cancelled market: the gross stake). A position disappears once its claim event is indexed. Cached per address for up to 60s server-side and evicted by the indexer on claim events; the HTTP response itself is never cacheable.",
+        "parameters": [
+          {
+            "description": "A Stellar public key.",
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "claimable": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "amount": {
+                            "description": "XLM, 7 decimal places.",
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "winnings",
+                              "rewards",
+                              "refund"
+                            ],
+                            "type": "string"
+                          },
+                          "market_id": {
+                            "type": "string"
+                          },
+                          "question": {
+                            "type": "string"
+                          },
+                          "resolved_at": {
+                            "format": "date-time",
+                            "type": [
+                              "null",
+                              "string"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "market_id",
+                          "question",
+                          "kind",
+                          "amount",
+                          "resolved_at"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "total": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "claimable",
+                    "total"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always no-store: user-specific data must never sit in a shared cache.",
+                "schema": {
+                  "example": "no-store, no-cache, must-revalidate, private",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "items": {
+                            "properties": {
+                              "field": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "field",
+                              "message"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "type": "object"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "instance",
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Positions a user can still claim",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
+    "/api/v1/profile/{address}/referrals": {
+      "get": {
+        "description": "Indexed referral stats. `referralCount` matches the referral registry's `get_referral_count` and `totalEarningsStroops` matches `get_earnings`; `totalEarnings` is the same amount in XLM. `referrals` is a page of referred addresses, newest first, with the time the indexer recorded each registration.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "A Stellar public key.",
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "limit": {
+                      "type": "number"
+                    },
+                    "page": {
+                      "type": "number"
+                    },
+                    "referralCount": {
+                      "type": "number"
+                    },
+                    "referrals": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "address": {
+                            "type": "string"
+                          },
+                          "joined_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "address",
+                          "joined_at"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "totalEarnings": {
+                      "description": "XLM, 7 decimal places.",
+                      "type": "string"
+                    },
+                    "totalEarningsStroops": {
+                      "description": "Stroops, as get_earnings returns.",
+                      "type": "string"
+                    },
+                    "totalPages": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "referralCount",
+                    "totalEarnings",
+                    "totalEarningsStroops",
+                    "referrals",
+                    "page",
+                    "limit",
+                    "totalPages"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always no-store: user-specific data must never sit in a shared cache.",
+                "schema": {
+                  "example": "no-store, no-cache, must-revalidate, private",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "items": {
+                            "properties": {
+                              "field": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "field",
+                              "message"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "type": "object"
+                    },
+                    "instance": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "title",
+                    "status",
+                    "instance",
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "A user's referral count, earnings and referred addresses",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
+    "/api/v1/stats": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "totalBets": {
+                      "type": "number"
+                    },
+                    "totalMarkets": {
+                      "type": "number"
+                    },
+                    "totalUsers": {
+                      "type": "number"
+                    },
+                    "totalVolume": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "totalMarkets",
+                    "totalVolume",
+                    "totalUsers",
+                    "totalBets"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "304": {
+            "description": "Not modified — ETag matched"
+          }
+        },
+        "summary": "Platform-wide aggregate stats",
+        "tags": [
+          "stats"
         ]
       }
     },

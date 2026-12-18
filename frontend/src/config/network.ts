@@ -102,16 +102,15 @@ export const ADMIN_PUBLIC_KEY =
   process.env.NEXT_PUBLIC_ADMIN_PUBLIC_KEY || "";
 
 // ── Fee Sponsorship ───────────────────────────────────────────────────────────
-// SECURITY WARNING: NEXT_PUBLIC_ vars are embedded in the JS bundle.
-// On MAINNET: leave NEXT_PUBLIC_SPONSOR_SECRET_KEY blank.
-//   → Users pay their own small gas fee (~0.01–0.05 XLM).
-//   → Your sponsor account cannot be drained.
-// On TESTNET only: you may set it for gasless UX testing.
-//
-// For mainnet gasless UX: implement a /api/sponsor server-side route instead.
-
-export const SPONSOR_SECRET_KEY =
-  process.env.NEXT_PUBLIC_SPONSOR_SECRET_KEY || "";
+// The sponsor secret key is read server-side only, as `SPONSOR_SECRET_KEY`
+// (no `NEXT_PUBLIC_` prefix) in `src/app/api/fee-bump/route.ts`. It is never
+// exported from this module, which is imported by client components and
+// bundled into the browser — a `NEXT_PUBLIC_` secret key here would ship
+// straight into devtools (issue #807). `next.config.mjs` also refuses to
+// build if `NEXT_PUBLIC_SPONSOR_SECRET_KEY`, or any other public variable that
+// holds a secret, is set (issue #806; see `public-env-guard.mjs`). Leave
+// `SPONSOR_SECRET_KEY` unset to have users pay their own small gas fee
+// (~0.01–0.05 XLM) instead.
 
 // ── Fee Model (basis points) ──────────────────────────────────────────────────
 // 2% total: 1.5% platform (accumulated fees) + 0.5% referrer
@@ -119,6 +118,16 @@ export const SPONSOR_SECRET_KEY =
 export const TOTAL_FEE_BPS = 200;
 export const PLATFORM_FEE_BPS = 150;
 export const REFERRAL_FEE_BPS = 50;
+
+// ── On-chain bet limits ───────────────────────────────────────────────────────
+// Mirrors contracts/prediction_market/src/lib.rs. The contract has no maximum
+// bet amount: it enforces a minimum bet and a cap on how many bets one user may
+// place on a single market. Keep these in step with the contract constants.
+
+/** `MIN_BET`: smallest accepted bet, 1 XLM (10_000_000 stroops). */
+export const MIN_BET_XLM = 1;
+/** `MAX_BETS_PER_USER`: bets one user may place on a single market. */
+export const MAX_BETS_PER_USER = 20;
 
 // ── Reward Constants ──────────────────────────────────────────────────────────
 

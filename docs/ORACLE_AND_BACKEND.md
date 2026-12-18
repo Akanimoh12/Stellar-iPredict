@@ -1,8 +1,9 @@
 # iPredict — Oracle & Backend Architecture
 
-> **Status:** Design document only. Not implemented.
-> These systems are planned for Phase 2 after mainnet launch.
-> Current contract resolution is admin/resolver-controlled (documented in security audit).
+> **Status:** Mixed implementation and design document.
+> The optimistic-oracle contract, backend cache utilities, and oracle routes are implemented;
+> the decentralized provider network remains Phase 2 design work. Current contract
+> resolution remains admin/resolver-controlled where optimistic resolution is not used.
 
 ---
 
@@ -303,6 +304,25 @@ const ALERTS = {
 
 ## Part 2 — Backend Architecture
 
+### Caching Strategy
+
+**Status: Implemented.** The backend uses cache-aside reads through
+[`getOrSet`](../backend/src/cache/cacheAside.ts), with versioned keys from
+[`cacheKeys.ts`](../backend/src/cache/cacheKeys.ts). Cache misses fall back to
+the database; Redis failures degrade to the loader instead of failing requests.
+
+| Resource | TTL | Client staleness bound |
+| --- | ---: | ---: |
+| Active markets and status feed | 15 seconds | 15 seconds plus request time |
+| Market detail, market lists, bets, and odds | 30 seconds | 30 seconds plus request time |
+| Leaderboard and global stats | 60 seconds | 60 seconds plus request time |
+
+Market mutations clear the affected market, list, bet, and odds keys via
+[`invalidate.ts`](../backend/src/cache/invalidate.ts). Not-found results are
+negative-cached for 30 seconds to protect the database from repeated misses.
+During a Redis outage, an entry can remain stale only until its existing TTL
+expires; subsequent reads use the database directly.
+
 > **Not implemented.** The current frontend reads directly from Soroban RPC.
 > This is fine for <100 markets but will not scale beyond ~500 markets.
 
@@ -558,26 +578,39 @@ Set `LOG_LEVEL=debug|info|warn|error` to control the JSON output volume.
 ### API Endpoints
 
 ```
-GET  /api/markets
+GET  /api/v1/markets
      ?filter=active|resolved|ended|cancelled
      &category=Crypto|Sports|Politics|Entertainment|Science
      &sort=newest|volume|ending_soon|bettors
      &page=1&limit=20
      Response: { markets: Market[], total: number, page: number }
 
-GET  /api/markets/:id
+GET  /api/v1/markets/:id
      Response: Market (with real-time data from DB, refreshed every 30s)
 
-GET  /api/markets/:id/bets
+GET  /api/v1/markets/:id/bets
      ?page=1&limit=50
      Response: { bets: Bet[], total: number }
 
-GET  /api/leaderboard
+GET  /api/v1/leaderboard
      ?offset=0&limit=20&sort=points|bets
      Response: { players: PlayerStats[], total: number }
 
-GET  /api/stats
+GET  /api/v1/stats
      Response: { totalMarkets, totalVolume, totalUsers, totalBets }
+
+GET  /api/v1/categories
+     Response: { categories: { name, openMarkets, totalMarkets }[] }   (#1174)
+
+GET  /api/v1/profile/:address/claimable
+     Response: { claimable: { market_id, question, kind, amount, resolved_at }[], total }   (#1172)
+
+GET  /api/v1/profile/:address/referrals
+     ?page=1&limit=20
+     Response: { referralCount, totalEarnings, totalEarningsStroops, referrals: { address, joined_at }[], page, limit, totalPages }   (#1173)
+
+# The unversioned /api/markets*, /api/leaderboard, /api/stats and /api/categories
+# paths are deprecated aliases until 2027-06-30 (#1175); see docs/API.md.
 
 POST /api/oracle/submit
      Body: { marketId, outcome, signature, provider }

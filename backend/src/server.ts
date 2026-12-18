@@ -7,6 +7,7 @@ import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import compress from "@fastify/compress";
 import { registerApiRoutes } from "./api/index.js";
+import { registerVersionedWithLegacyAlias } from "./api/versioning.js";
 import { registerOpenApi } from "./api/openapi.js";
 import { healthRoutes, markShuttingDown } from "./api/health.js";
 import {
@@ -25,14 +26,21 @@ import {
 import { config } from "./config/index.js";
 
 import { createMarketsRoutes } from "./api/markets.js";
+import { registerLiveMarketRoutes, broadcastMarketUpdate } from "./api/live.js";
 import { registerStatsRoutes } from "./api/stats.js";
 import { registerStatusRoutes } from "./api/status.js";
 import { registerOracleRoutes } from "./api/oracle.js";
 import { registerRateLimiter } from "./cache/rateLimiter.js";
+import { registerCacheControlHook } from "./cache/cacheControl.js";
 import { registerMetricsHook, registerMetricsEndpoint } from "./metrics.js";
 import { registerCancellationHook } from "./lib/cancellation.js";
 import { rpc } from "@stellar/stellar-sdk";
-import { parseExpectedWasmHashes, verifyContractWasm, type WasmCheckResult } from "@ipredict/shared";
+import {
+  LOG_FIELDS,
+  parseExpectedWasmHashes,
+  verifyContractWasm,
+  type WasmCheckResult,
+} from "@ipredict/shared";
 
 // Re-exported so `@/server` stays the entry point callers already import these
 // from; they live in lib/cors.ts to keep config/index.ts out of an import cycle.
@@ -41,6 +49,7 @@ export {
   parseCorsOrigins,
   validateCorsAllowlist,
   validateCorsOrigin,
+  broadcastMarketUpdate,
 };
 
 declare module "fastify" {
@@ -167,6 +176,8 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
       const server = Fastify({
     logger: options.logger ?? createLoggerOptions(),
     genReqId,
+    // Same request-id key the shared logger uses (issue #630).
+    requestIdLogLabel: LOG_FIELDS.requestId,
     // The onResponse hook in registerRequestLogging is the single per-request
     // log line; Fastify's built-in pair would just duplicate it.
     disableRequestLogging: true,
@@ -301,6 +312,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
   // middleware does real work. Registered after helmet and CORS so that a 429
   // still carries security and CORS headers; see the ordering note above.
   registerRateLimiter(server);
+  registerCacheControlHook(server);
 
   // OpenAPI spec at /api/docs. Every route plugin below must be registered
   // after this: registerOpenApi's onRoute hook only sees routes registered
@@ -335,16 +347,23 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
       }
     );
 
-    registerLeaderboardRoutes(routes, readDatabasePool, redis);
-    registerStatsRoutes(routes, readDatabasePool, redis);
     if (databasePool) {
       registerOracleRoutes(routes, databasePool);
     }
 
-    createMarketsRoutes(routes, readDatabasePool, redis);
+    // Public read routes (#1175): served under /api/v1, with the historical
+    // unversioned /api paths kept as deprecated aliases that return identical
+    // bodies plus Deprecation/Sunset/Link headers. See ./api/versioning.ts.
+    registerVersionedWithLegacyAlias(routes, (scope, basePath) => {
+      registerLeaderboardRoutes(scope, readDatabasePool, redis, basePath);
+      registerStatsRoutes(scope, readDatabasePool, redis, basePath);
+      createMarketsRoutes(scope, readDatabasePool, redis, basePath);
+      registerLiveMarketRoutes(scope, readDatabasePool, redis, basePath);
+    });
   });
 
   // Readiness probe: verifies DB and Redis are reachable.
+  // maintenanceState is set via decorate() above (if Redis is available).
   server.register(healthRoutes);
 
   // Public status feed for an external status page. Unversioned alongside the
@@ -354,6 +373,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
   // Feature routes, all of them under /api/v1. Health checks stay unversioned:
   // they are infrastructure, not part of the contract clients code against.
   server.decorate("pool", databasePool);
+  server.decorate("redis", redis);
   registerApiRoutes(server);
 
 
@@ -410,7 +430,7 @@ export function registerGracefulShutdown(
       await Promise.race([closePromise, drainTimeout]);
     } catch (error) {
       failure = error;
-      server.log.error({ err: error, signal }, "Error closing HTTP server during shutdown");
+      server.log.error({ error, signal }, "Error closing HTTP server during shutdown");
     }
 
     if (timedOut) {
@@ -439,12 +459,12 @@ export function registerGracefulShutdown(
         await shutdownFn();
       } catch (error) {
         failure ??= error;
-        server.log.error({ err: error, signal }, "Error closing database pool during shutdown");
+        server.log.error({ error, signal }, "Error closing database pool during shutdown");
       }
     }
 
     if (failure) {
-      server.log.error({ err: failure, signal }, "Graceful shutdown failed");
+      server.log.error({ error: failure, signal }, "Graceful shutdown failed");
       if (exitProcess) {
         process.exit(1);
       }
@@ -526,7 +546,7 @@ export async function startServer(config: ServerConfig): Promise<FastifyInstance
   // Background, so a slow RPC node never delays serving (#610). Malformed
   // EXPECTED_WASM_HASHES is already rejected by config validation.
   verifyDeployedWasm(server.log).catch((error) =>
-    server.log.warn({ err: error }, "contract wasm hash could not be verified"),
+    server.log.warn({ error }, "contract wasm hash could not be verified"),
   );
 
   return server;

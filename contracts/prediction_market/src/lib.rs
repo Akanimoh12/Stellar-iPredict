@@ -33,6 +33,13 @@ const MAX_QUESTION_LEN: u32 = 200;
 const MIN_MARKET_DURATION: u64 = SECONDS_PER_HOUR;      // 1h: no markets already expired or about to close
 const MAX_MARKET_DURATION: u64 = 365 * SECONDS_PER_DAY; // 365d: bounded horizon
 
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MarketDurationBounds {
+    pub minimum_seconds: u64,
+    pub maximum_seconds: u64,
+}
+
 // Minimum net stake each side must hold before a market can resolve (#794).
 // A one-sided pool has no winners; such markets must be cancelled instead.
 const MIN_SIDE_LIQUIDITY: i128 = MIN_BET;
@@ -484,6 +491,15 @@ impl PredictionMarketContract {
 
     pub fn is_paused(env: Env) -> bool {
         env.storage().instance().get(&DataKey::Paused).unwrap_or(false)
+    }
+
+    /// Expose the duration policy used by `create_market` to clients.
+    pub fn get_market_duration_bounds(env: Env) -> MarketDurationBounds {
+        let _ = env;
+        MarketDurationBounds {
+            minimum_seconds: MIN_MARKET_DURATION,
+            maximum_seconds: MAX_MARKET_DURATION,
+        }
     }
 
     /// Update the packed Config (token / referral / leaderboard / xlm_sac). Admin only.

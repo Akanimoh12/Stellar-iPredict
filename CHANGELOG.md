@@ -33,6 +33,8 @@ No release has been tagged yet. Every package and contract crate declares
 - Frontend: submitted bets are resumed after a reload, confirmed transaction
   states link to Stellar Expert, and the RPC proxy rate-limits only on Vercel's
   trusted client-IP header. (#815, #824, #825)
+- Frontend: the UI follows `prefers-color-scheme` by default and exposes a
+  persisted light/dark toggle in desktop and mobile navigation. (#871)
 
 ### Changed
 
@@ -41,6 +43,13 @@ No release has been tagged yet. Every package and contract crate declares
 
 - Frontend: Soroban transaction and RPC response handling uses SDK types rather
   than unsafe `any` casts. (#812)
+
+- Frontend: market creation accepts only HTTPS URLs from the configured image
+  host allowlist (or local paths), with Next image remote patterns using the
+  same allowlist. (#868)
+- Frontend: bet history is paginated and announces the visible range, and the
+  leaderboard tabs show tab-specific empty/error states with refresh and retry
+  actions. (#869, #870)
 
 - Frontend: RPC routing now follows the configured Stellar network, modal dialogs trap focus and support Escape dismissal, and icon controls expose accessible names. (#816, #817, #826, #827)
 - Frontend: betting side controls are exposed as an accessible radio group, odds

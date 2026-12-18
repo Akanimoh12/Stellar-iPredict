@@ -11,6 +11,9 @@ import Spinner from "@/components/ui/Spinner";
 import TxProgress from "@/components/ui/TxProgress";
 import type { TxStage } from "@/hooks/useClaim";
 import { t } from "@/i18n";
+import { getAllowedImageHosts, isAllowedImageUrl } from "@/utils/imageUrl";
+
+const ALLOWED_IMAGE_HOSTS = getAllowedImageHosts().join(", ");
 
 const DURATION_PRESETS = [
   { label: t.admin.durations.hour1, seconds: 3600 },
@@ -51,10 +54,17 @@ export default function CreateMarketForm() {
     : isCustomValid
       ? customHours * 3600
       : null;
+  const normalizedImageUrl = imageUrl.trim();
+  const imageUrlValid =
+    normalizedImageUrl === "" || isAllowedImageUrl(normalizedImageUrl);
 
   const handleSubmit = useCallback(async () => {
     if (submittingRef.current) return;
     if (!publicKey || !question.trim()) return;
+    if (!imageUrlValid) {
+      setError(t.admin.invalidImageUrl(ALLOWED_IMAGE_HOSTS));
+      return;
+    }
     if (effectiveDuration === null) {
       setError(`Duration must be a whole number of hours from ${MIN_CUSTOM_HOURS} to ${MAX_CUSTOM_HOURS}`);
       return;
@@ -70,7 +80,7 @@ export default function CreateMarketForm() {
       const result = await createMarket(
         publicKey,
         question.trim(),
-        imageUrl.trim() || "",
+        normalizedImageUrl,
         category,
         effectiveDuration,
         signTransaction
@@ -95,7 +105,16 @@ export default function CreateMarketForm() {
     } finally {
       submittingRef.current = false;
     }
-  }, [publicKey, question, imageUrl, category, effectiveDuration, signTransaction]);
+  }, [
+    publicKey,
+    question,
+    normalizedImageUrl,
+    imageUrlValid,
+    category,
+    effectiveDuration,
+    signTransaction,
+    showToast,
+  ]);
 
   const isSubmitting = stage !== "idle" && stage !== "confirmed" && stage !== "failed";
 
@@ -157,11 +176,21 @@ export default function CreateMarketForm() {
           </label>
           <input
             type="url"
-            placeholder="https://example.com/market-image.png"
+            placeholder="https://images.unsplash.com/market-image.png"
             value={imageUrl}
             onChange={(e) => setImageUrl(e.target.value)}
+            aria-invalid={!imageUrlValid}
+            aria-describedby="market-image-url-help"
             className="w-full px-4 py-2.5 rounded-xl bg-surface-hover border border-surface-border text-white text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/50"
           />
+          <p id="market-image-url-help" className="text-xs text-slate-500 mt-1.5">
+            {t.admin.imageUrlHint(ALLOWED_IMAGE_HOSTS)}
+          </p>
+          {!imageUrlValid && (
+            <p role="alert" className="text-xs text-accent-red mt-1.5">
+              {t.admin.invalidImageUrl(ALLOWED_IMAGE_HOSTS)}
+            </p>
+          )}
         </div>
 
         {/* Duration */}
@@ -227,7 +256,7 @@ export default function CreateMarketForm() {
 
         <button
           onClick={handleSubmit}
-          disabled={isSubmitting || !question.trim() || !publicKey}
+          disabled={isSubmitting || !question.trim() || !publicKey || !imageUrlValid}
           className="btn-primary w-full flex items-center justify-center gap-2 disabled:opacity-50"
         >
           {isSubmitting ? <Spinner size="sm" /> : <FiPlusCircle className="w-4 h-4" />}

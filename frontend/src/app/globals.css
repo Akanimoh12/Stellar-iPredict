@@ -5,37 +5,59 @@
 @tailwind utilities;
 
 :root {
-  /* Primary purple palette */
-  --color-primary-50: #faf5ff;
-  --color-primary-100: #f3e8ff;
-  --color-primary-200: #e9d5ff;
-  --color-primary-300: #d8b4fe;
-  --color-primary-400: #c084fc;
-  --color-primary-500: #a855f7;
-  --color-primary-600: #9333ea;
-  --color-primary-700: #7e22ce;
-  --color-primary-800: #6b21a8;
-  --color-primary-900: #581c87;
+  color-scheme: dark;
 
-  /* Accent colors */
-  --color-accent-green: #22c55e;
-  --color-accent-red: #f87171;
-  --color-accent-yellow: #eab308;
+  --color-primary-50: 250 245 255;
+  --color-primary-100: 243 232 255;
+  --color-primary-200: 233 213 255;
+  --color-primary-300: 216 180 254;
+  --color-primary-400: 192 132 252;
+  --color-primary-500: 168 85 247;
+  --color-primary-600: 147 51 234;
+  --color-primary-700: 126 34 206;
+  --color-primary-800: 107 33 168;
+  --color-primary-900: 88 28 135;
+  --color-primary-950: 59 7 100;
 
-  /* Surface colors */
-  --color-surface: #0f0f14;
-  --color-surface-card: #1a1a24;
-  --color-surface-hover: #24243a;
-  --color-surface-border: #2e2e48;
+  --color-accent-green: 34 197 94;
+  --color-accent-red: 248 113 113;
+  --color-accent-yellow: 234 179 8;
 
-  /* Text */
-  --color-text-primary: #f8fafc;
-  --color-text-secondary: #94a3b8;
-  --color-text-muted: #64748b;
+  --color-surface: 15 15 20;
+  --color-surface-card: 26 26 36;
+  --color-surface-hover: 36 36 58;
+  --color-surface-border: 46 46 72;
 
-  /* Fonts */
+  --color-text-primary: 248 250 252;
+  --color-text-secondary: 148 163 184;
+  --color-text-muted: 100 116 139;
+  --color-text-subtle: 71 85 105;
+
   --font-sans: "Inter", system-ui, sans-serif;
   --font-heading: "Space Grotesk", system-ui, sans-serif;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --color-primary-400: 126 34 206;
+  --color-primary-500: 147 51 234;
+  --color-primary-600: 126 34 206;
+  --color-primary-700: 107 33 168;
+
+  --color-accent-green: 21 128 61;
+  --color-accent-red: 185 28 28;
+  --color-accent-yellow: 154 97 0;
+
+  --color-surface: 248 250 252;
+  --color-surface-card: 255 255 255;
+  --color-surface-hover: 241 245 249;
+  --color-surface-border: 226 232 240;
+
+  --color-text-primary: 15 23 42;
+  --color-text-secondary: 71 85 105;
+  --color-text-muted: 100 116 139;
+  --color-text-subtle: 148 163 184;
 }
 
 @layer base {
@@ -45,7 +67,7 @@
   }
 
   :where(a, button, input, select, textarea, [tabindex]):focus-visible {
-    outline: 2px solid var(--color-primary-400);
+    outline: 2px solid rgb(var(--color-primary-400));
     outline-offset: 3px;
   }
 
@@ -96,5 +118,29 @@
 @layer utilities {
   .text-gradient {
     @apply bg-clip-text text-transparent bg-gradient-to-r from-primary-400 to-primary-600;
+  }
+
+  [data-theme="light"] .text-white:not(.btn-primary):not(.bg-gradient-to-br):not([class~="bg-primary-600"]):not([class~="bg-primary-600/80"]) {
+    color: rgb(var(--color-text-primary));
+  }
+
+  [data-theme="light"] .hover\:text-white:hover {
+    color: rgb(var(--color-text-primary));
+  }
+
+  [data-theme="light"] .group:hover .group-hover\:text-white {
+    color: rgb(var(--color-text-primary));
+  }
+
+  [data-theme="light"] .text-\[\#1DA1F2\] {
+    color: #0369a1;
+  }
+
+  [data-theme="light"] .text-\[\#0088cc\] {
+    color: #075985;
+  }
+
+  [data-theme="light"] .text-\[\#25D366\] {
+    color: #15803d;
   }
 }

@@ -31,10 +31,11 @@ const statsResponseSchema = {
 export function registerStatsRoutes(
   server: FastifyInstance,
   pool: Pool | Queryable,
-  redis?: Redis
+  redis?: Redis,
+  basePath = "/api",
 ): void {
   server.get(
-    "/api/stats",
+    `${basePath}/stats`,
     {
       schema: {
         summary: "Platform-wide aggregate stats",

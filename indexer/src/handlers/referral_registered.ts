@@ -57,6 +57,17 @@ export async function handleReferralRegisteredEvent(
            updated_at = NOW()`,
       [payload.referrer, payload.referrer_points],
     );
+
+    // Durable referral fact for GET /api/v1/profile/:address/referrals (#1173).
+    // `events` rows are archived and eventually purged, so the per-referrer
+    // count the registry keeps (`get_referral_count`) lives here instead. A
+    // user registers once, so the referee is the key and a replay is a no-op.
+    await db.query(
+      `INSERT INTO referrals (referee, referrer, ledger_seq, joined_at)
+       VALUES ($1, $2, $3, NOW())
+       ON CONFLICT (referee) DO NOTHING`,
+      [payload.user, payload.referrer, event.ledger],
+    );
   }
 
   await invalidateLeaderboardCache(redis);

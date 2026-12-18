@@ -129,7 +129,7 @@ export async function isHealthy(baseUrl = DEFAULT_BASE_URL) {
  * calls send If-None-Match and reuse the stored body on 304.
  */
 export async function getStats(baseUrl = DEFAULT_BASE_URL) {
-  return apiGet("/api/stats", { baseUrl });
+  return apiGet("/api/v1/stats", { baseUrl });
 }
 
 // ── Task 2: list markets and page through all of them ─────────────────────────
@@ -169,7 +169,7 @@ export async function* iterateMarkets({
       );
     }
 
-    const { data } = await apiGet("/api/markets", {
+    const { data } = await apiGet("/api/v1/markets", {
       baseUrl,
       query: { filter, sort, category, page, limit },
     });
@@ -203,7 +203,7 @@ export async function listAllMarkets(options = {}) {
  * different filters or pages never share an ETag.
  */
 export async function listMarketsPage({ baseUrl = DEFAULT_BASE_URL, ...query } = {}) {
-  return apiGet("/api/markets", { baseUrl, query });
+  return apiGet("/api/v1/markets", { baseUrl, query });
 }
 
 // ── Task 3: leaderboard with offset pagination ────────────────────────────────
@@ -221,7 +221,7 @@ export async function listAllPlayers({
     if (offset > MAX_PAGINATION_OFFSET) {
       throw new RangeError(`offset ${offset} exceeds the maximum ${MAX_PAGINATION_OFFSET}`);
     }
-    const { data } = await apiGet("/api/leaderboard", {
+    const { data } = await apiGet("/api/v1/leaderboard", {
       baseUrl,
       query: { sort, offset, limit },
     });

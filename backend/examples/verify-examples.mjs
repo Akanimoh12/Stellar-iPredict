@@ -105,7 +105,7 @@ await check("pagination: iterateMarkets stops after the last partial page", asyn
 await check("boundary: a page past the last one is 200 with an empty array", async () => {
   const { data: first } = await listMarketsPage({ baseUrl, filter: "all", page: 1, limit: 1 });
   const pastEnd = first.total + 1;
-  const { status, data } = await apiGet("/api/markets", {
+  const { status, data } = await apiGet("/api/v1/markets", {
     baseUrl,
     query: { filter: "all", page: pastEnd, limit: 1 },
   });
@@ -149,7 +149,7 @@ await check("client: iterateMarkets rejects a limit above the maximum before any
 
 await check("errors: an unknown filter is rejected with 400 and a requestId", async () => {
   try {
-    await apiGet("/api/markets", { baseUrl, query: { filter: "bogus" } });
+    await apiGet("/api/v1/markets", { baseUrl, query: { filter: "bogus" } });
   } catch (err) {
     assert(err.status === 400, `expected 400, got ${err.status}`);
     assert(typeof err.body?.error?.requestId === "string", "requestId missing");
@@ -159,7 +159,7 @@ await check("errors: an unknown filter is rejected with 400 and a requestId", as
 });
 
 await check("errors: a missing market is 404 NOT_FOUND", async () => {
-  await expectApiError(apiGet("/api/markets/999999999", { baseUrl }), 404, "NOT_FOUND");
+  await expectApiError(apiGet("/api/v1/markets/999999999", { baseUrl }), 404, "NOT_FOUND");
 });
 
 await check("market detail: an id from the list loads", async () => {
@@ -168,7 +168,7 @@ await check("market detail: an id from the list loads", async () => {
     console.log("    (no markets on this instance; skipped detail lookup)");
     return;
   }
-  const { status, data } = await apiGet(`/api/markets/${sample.id}`, { baseUrl });
+  const { status, data } = await apiGet(`/api/v1/markets/${sample.id}`, { baseUrl });
   assert(status === 200, `expected 200, got ${status}`);
   assert(data.id === sample.id, "returned a different market");
 });
@@ -184,7 +184,7 @@ await check("leaderboard: offset pagination collects players without duplicates"
 await check("rate limit: a burst gets 429 with Retry-After, and the client recovers", async () => {
   let limited = null;
   for (let i = 0; i < 80 && !limited; i += 1) {
-    const res = await fetch(`${baseUrl}/api/markets?limit=1&sort=volume`, {
+    const res = await fetch(`${baseUrl}/api/v1/markets?limit=1&sort=volume`, {
       headers: { Accept: "application/json" },
     });
     if (res.status === 429) limited = res;
@@ -194,7 +194,7 @@ await check("rate limit: a burst gets 429 with Retry-After, and the client recov
   assert(limited.headers.get("x-ratelimit-remaining") === "0", "remaining should be 0 on 429");
 
   // apiGet waits for Retry-After and retries, so this succeeds once the window resets.
-  const recovered = await apiGet("/api/markets", { baseUrl, query: { limit: 1 }, useCache: false });
+  const recovered = await apiGet("/api/v1/markets", { baseUrl, query: { limit: 1 }, useCache: false });
   assert(recovered.status === 200, `expected 200 after waiting, got ${recovered.status}`);
 });
 

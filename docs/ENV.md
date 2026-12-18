@@ -167,7 +167,7 @@ and lets a delisted symbol be marked unservable. See
 | `MARKET_MAPPABILITY_OVERRIDES` | Optional | — | JSON object with `symbols`, `categories` and/or `unsupported`. Re-read on every lookup. |
 | `MARKET_MAPPABILITY_OVERRIDES_FILE` | Optional | — | Path to a JSON file with the same shape. Mount it and edit in place; no restart needed. |
 | `MARKET_PARAMS_FILE` | Optional | — | JSON of market id → adapter params, for the unmappable sweep. The database does not store these. |
-| `UNMAPPABLE_SWEEP_WINDOW_SECONDS` | Optional | `2592000` (30d) | How far ahead `GET /api/markets/unmappable` looks. |
+| `UNMAPPABLE_SWEEP_WINDOW_SECONDS` | Optional | `2592000` (30d) | How far ahead `GET /api/v1/markets/unmappable` looks. |
 | `UNMAPPABLE_SWEEP_LIMIT` | Optional | `100` | Maximum candidate rows returned by that endpoint. |
 
 Malformed override JSON is an error naming the source, not a silent fallback.

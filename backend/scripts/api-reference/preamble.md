@@ -20,7 +20,7 @@ PostgreSQL copy of on-chain state (written by the
 - Default local port: **`4000`** (`PORT` env, see
   [`backend/.env.example`](../backend/.env.example)).
 - Listen host: `0.0.0.0` (`HOST` env).
-- Example: `http://localhost:4000/api/markets`
+- Example: `http://localhost:4000/api/v1/markets`
 
 ### Versioning
 
@@ -29,8 +29,12 @@ PostgreSQL copy of on-chain state (written by the
   `backend/src/api/index.ts` as `API_PREFIX = /api/v1`). Route files declare
   paths relative to the version, so `profile/:address` resolves to
   `/api/v1/profile/:address`.
-- The markets routes (`/api/markets*`), leaderboard, and stats are currently
-  registered at their **unversioned** paths as shown below.
+- Markets (`/api/v1/markets*`), leaderboard, stats and categories are also
+  served under `/api/v1` (#1175). Their historical unversioned paths
+  (`/api/markets*`, `/api/leaderboard`, `/api/stats`, `/api/categories`)
+  remain as **deprecated aliases**: same handlers, same caches, byte-identical
+  bodies, plus the deprecation headers below. Both spellings share one
+  rate-limit bucket and one cache policy. See `backend/src/api/versioning.ts`.
 
 #### Versioning and compatibility policy
 
@@ -48,10 +52,8 @@ is in [Releasing and Versioning](RELEASING.md#api-versioning-and-breaking-change
   behavior incompatibly requires a new major version. A new version is mounted
   alongside the old one; existing versioned paths are not silently redirected
   to or changed into the new version.
-- The unversioned feature routes listed in this reference remain at their
-  current paths. They are not implicitly part of `/api/v1`; any replacement or
-  retirement of those routes will be announced under the same deprecation
-  policy.
+- The unversioned aliases are retired on their Sunset date (below); new code
+  should call the `/api/v1` paths only.
 
 #### Deprecation policy
 
@@ -65,8 +67,14 @@ is in [Releasing and Versioning](RELEASING.md#api-versioning-and-breaking-change
   available and the planned retirement. A security, legal, or data-integrity
   issue may require a shorter period; in that case, notice and migration
   guidance will be provided as early as practical.
-- No API version or endpoint is currently announced as deprecated, and no
-  retirement date has been set.
+- **Currently deprecated:** the unversioned `/api/markets*`, `/api/leaderboard`,
+  `/api/stats` and `/api/categories` aliases, deprecated on 2026-12-18 and
+  retired on **2027-06-30**. Their responses carry
+  `Deprecation: @1797552000`, `Sunset: Wed, 30 Jun 2027 00:00:00 GMT` and
+  `Link: </api/v1/...>; rel="successor-version"`, and the OpenAPI document
+  marks those operations `deprecated: true`. Migrate by prefixing the path with
+  `/api/v1` (for example `/api/markets/42` → `/api/v1/markets/42`); request
+  parameters and response bodies are unchanged.
 
 ### Authentication
 

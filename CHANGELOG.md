@@ -17,11 +17,27 @@ No release has been tagged yet. Every package and contract crate declares
 
 ### Added
 
+- Backend: `GET /api/v1/profile/:address/claimable` lists unclaimed winnings
+  (priced with the contract's payout formula), rewards-only claims and
+  cancelled-market refunds; cached per address and evicted by the indexer on
+  claim events. (#1172)
+- Backend: `GET /api/v1/profile/:address/referrals` returns referral count,
+  lifetime earnings and a page of referred addresses, matching the registry's
+  `get_referral_count` / `get_earnings`. New `referrals` and
+  `referral_earnings` tables (migration 0033, backfilled from indexed events);
+  the indexer now handles `referral:credited` events, which were previously
+  dead-lettered. (#1173)
+- Backend: `GET /api/v1/categories` lists every market category with open and
+  total market counts. (#1174)
+
 - Frontend: submitted bets are resumed after a reload, confirmed transaction
   states link to Stellar Expert, and the RPC proxy rate-limits only on Vercel's
   trusted client-IP header. (#815, #824, #825)
 
 ### Changed
+
+- Backend: markets, leaderboard and stats are served under `/api/v1` like every
+  other feature route. Frontend client and docs use the versioned paths. (#1175)
 
 - Frontend: Soroban transaction and RPC response handling uses SDK types rather
   than unsafe `any` casts. (#812)
@@ -72,3 +88,10 @@ No release has been tagged yet. Every package and contract crate declares
 - Frontend: MAX now sets the whole-XLM spendable balance only when that covers
   the minimum bet and the per-market bet limit has not been reached; otherwise
   it is disabled, with a hint when the balance is too low. (#849)
+
+### Deprecated
+
+- Backend: the unversioned `/api/markets*`, `/api/leaderboard`, `/api/stats`
+  and `/api/categories` paths. They return identical bodies with
+  `Deprecation`, `Sunset` and `Link: rel="successor-version"` headers and will
+  be removed after 2027-06-30. (#1175)

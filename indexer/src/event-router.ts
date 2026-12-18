@@ -11,6 +11,11 @@ import {
 import { handleReferralRewardEvent, decodeReferralRewardEvent } from "./handlers/referral_reward.js";
 import { handleReferralRegisteredEvent, decodeReferralRegisteredEvent } from "./handlers/referral_registered.js";
 import {
+  handleReferralCreditedEvent,
+  decodeReferralCreditedEvent,
+  REFERRAL_CREDITED_TOPIC,
+} from "./handlers/referral_credited.js";
+import {
   handleOracleChallengedEvent,
   handleOracleEscalatedEvent,
   decodeOracleChallengedEvent,
@@ -99,6 +104,13 @@ const ROUTES: EventRoute[] = [
     matches: (t) => t[0] === EVENT_TOPICS.referral.reward[0] && t[1] === EVENT_TOPICS.referral.reward[1],
     validate: (e) => decodeReferralRewardEvent(e),
     handle: (e, db, redis) => handleReferralRewardEvent(e, db, redis),
+  },
+  {
+    // Emitted by the referral registry's `credit` (#1173).
+    name: "referral_credited",
+    matches: (t) => t[0] === REFERRAL_CREDITED_TOPIC[0] && t[1] === REFERRAL_CREDITED_TOPIC[1],
+    validate: (e) => decodeReferralCreditedEvent(e),
+    handle: (e, db, redis) => handleReferralCreditedEvent(e, db, redis),
   },
   {
     name: "oracle_challenged",

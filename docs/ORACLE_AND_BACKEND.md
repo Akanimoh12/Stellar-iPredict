@@ -578,26 +578,39 @@ Set `LOG_LEVEL=debug|info|warn|error` to control the JSON output volume.
 ### API Endpoints
 
 ```
-GET  /api/markets
+GET  /api/v1/markets
      ?filter=active|resolved|ended|cancelled
      &category=Crypto|Sports|Politics|Entertainment|Science
      &sort=newest|volume|ending_soon|bettors
      &page=1&limit=20
      Response: { markets: Market[], total: number, page: number }
 
-GET  /api/markets/:id
+GET  /api/v1/markets/:id
      Response: Market (with real-time data from DB, refreshed every 30s)
 
-GET  /api/markets/:id/bets
+GET  /api/v1/markets/:id/bets
      ?page=1&limit=50
      Response: { bets: Bet[], total: number }
 
-GET  /api/leaderboard
+GET  /api/v1/leaderboard
      ?offset=0&limit=20&sort=points|bets
      Response: { players: PlayerStats[], total: number }
 
-GET  /api/stats
+GET  /api/v1/stats
      Response: { totalMarkets, totalVolume, totalUsers, totalBets }
+
+GET  /api/v1/categories
+     Response: { categories: { name, openMarkets, totalMarkets }[] }   (#1174)
+
+GET  /api/v1/profile/:address/claimable
+     Response: { claimable: { market_id, question, kind, amount, resolved_at }[], total }   (#1172)
+
+GET  /api/v1/profile/:address/referrals
+     ?page=1&limit=20
+     Response: { referralCount, totalEarnings, totalEarningsStroops, referrals: { address, joined_at }[], page, limit, totalPages }   (#1173)
+
+# The unversioned /api/markets*, /api/leaderboard, /api/stats and /api/categories
+# paths are deprecated aliases until 2027-06-30 (#1175); see docs/API.md.
 
 POST /api/oracle/submit
      Body: { marketId, outcome, signature, provider }

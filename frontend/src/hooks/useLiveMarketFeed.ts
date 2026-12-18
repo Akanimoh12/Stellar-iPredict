@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { API_BASE_URL } from "@/services/api";
+import { API_BASE_URL, API_V1 } from "@/services/api";
 
 export interface LiveMarketUpdate {
   marketId: number;
@@ -27,7 +27,7 @@ export function useLiveMarketFeed(marketId?: number) {
       return;
     }
 
-    const path = marketId ? `/api/markets/${marketId}/live` : "/api/markets/live";
+    const path = marketId ? `${API_V1}/markets/${marketId}/live` : `${API_V1}/markets/live`;
     const url = `${API_BASE_URL}${path}`;
 
     try {

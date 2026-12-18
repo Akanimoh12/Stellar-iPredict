@@ -21,6 +21,7 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { CACHE_TTLS } from "./cacheKeys.js";
+import { canonicalLegacyPath } from "../api/versioning.js";
 
 // ---------------------------------------------------------------------------
 // Header builders
@@ -133,9 +134,14 @@ export const ROUTE_CACHE_POLICIES: readonly RouteCachePolicy[] = Object.freeze([
     pattern: /^\/api\/markets$/,
     getHeader: () => cacheControlPublic(CACHE_TTLS.marketsAll),
   },
-  // User Profile and Profile Bets — private user data, strictly no-store
+  // Market categories (#1174)
   {
-    pattern: /^\/api\/v1\/profile\/[^/]+(\/bets)?$/,
+    pattern: /^\/api\/categories$/,
+    getHeader: () => cacheControlPublic(CACHE_TTLS.categories),
+  },
+  // User Profile, Profile Bets, Claimable and Referrals — private user data, strictly no-store
+  {
+    pattern: /^\/api\/v1\/profile\/[^/]+(\/(bets|claimable|referrals))?$/,
     getHeader: cacheControlNoStore,
   },
   // OpenAPI Documentation
@@ -160,8 +166,12 @@ export function getRouteCacheControl(url: string, method: string = "GET"): strin
   // Strip query string and trailing slash if not root
   const cleanPath = url.split("?")[0].replace(/\/+$/, "") || "/";
 
+  // Policies are written against the unversioned paths; a /api/v1 route and
+  // its deprecated alias share one policy (#1175).
+  const legacyPath = canonicalLegacyPath(cleanPath);
+
   for (const policy of ROUTE_CACHE_POLICIES) {
-    if (policy.pattern.test(cleanPath)) {
+    if (policy.pattern.test(cleanPath) || policy.pattern.test(legacyPath)) {
       return policy.getHeader();
     }
   }

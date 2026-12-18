@@ -71,7 +71,7 @@ invoke_contract(leaderboard.add_pts, [
 ### View Current Leaderboard
 
 ```
-GET /api/leaderboard
+GET /api/v1/leaderboard
 ```
 
 Response:
@@ -306,30 +306,33 @@ soroban contract invoke --fn update_config \
 
 ### For Referrers
 
-**Endpoint:** `GET /api/v1/profile/:address/referrals`
+**Endpoint:** `GET /api/v1/profile/:address/referrals?page=1&limit=20` (#1173)
 
 ```json
 {
-  "totalReferred": 42,
-  "pendingBonuses": {
-    "totalXLM": 125.50,
-    "count": 23,
-    "details": [
-      {
-        "referee": "GY3D...",
-        "bonusAmount": 5.25,
-        "referralDate": "2026-11-15T10:30:00Z",
-        "claimed": false
-      }
-    ]
-  },
-  "claimedBonuses": {
-    "totalXLM": 320.75,
-    "count": 19,
-    "lastClaimed": "2026-11-14T15:45:00Z"
-  }
+  "referralCount": 42,
+  "totalEarnings": "125.5000000",
+  "totalEarningsStroops": "1255000000",
+  "referrals": [
+    { "address": "GY3D...", "joined_at": "2026-11-15T10:30:00.000Z" }
+  ],
+  "page": 1,
+  "limit": 20,
+  "totalPages": 3
 }
 ```
+
+- `referralCount` equals the registry's `get_referral_count(address)`: one per
+  `register_referral` that named this address.
+- `totalEarningsStroops` equals `get_earnings(address)`: the sum of referral
+  fees actually paid by `credit`. Credits redirected to the market (no referrer,
+  or the earnings cap reached) do not count. `totalEarnings` is the same amount
+  in XLM.
+- `referrals` lists referred addresses newest first; `joined_at` is when the
+  indexer recorded the registration.
+- Source: the `referrals` and `referral_earnings` tables (migration 0033),
+  maintained by the indexer from `referral:registered` and `referral:credited`
+  events. They are not subject to the 30-day `events` retention.
 
 ### For Referees
 

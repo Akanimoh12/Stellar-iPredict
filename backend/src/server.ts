@@ -7,6 +7,7 @@ import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import compress from "@fastify/compress";
 import { registerApiRoutes } from "./api/index.js";
+import { registerVersionedWithLegacyAlias } from "./api/versioning.js";
 import { registerOpenApi } from "./api/openapi.js";
 import { healthRoutes, markShuttingDown } from "./api/health.js";
 import {
@@ -346,14 +347,19 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
       }
     );
 
-    registerLeaderboardRoutes(routes, readDatabasePool, redis);
-    registerStatsRoutes(routes, readDatabasePool, redis);
     if (databasePool) {
       registerOracleRoutes(routes, databasePool);
     }
 
-    createMarketsRoutes(routes, readDatabasePool, redis);
-    registerLiveMarketRoutes(routes, readDatabasePool, redis);
+    // Public read routes (#1175): served under /api/v1, with the historical
+    // unversioned /api paths kept as deprecated aliases that return identical
+    // bodies plus Deprecation/Sunset/Link headers. See ./api/versioning.ts.
+    registerVersionedWithLegacyAlias(routes, (scope, basePath) => {
+      registerLeaderboardRoutes(scope, readDatabasePool, redis, basePath);
+      registerStatsRoutes(scope, readDatabasePool, redis, basePath);
+      createMarketsRoutes(scope, readDatabasePool, redis, basePath);
+      registerLiveMarketRoutes(scope, readDatabasePool, redis, basePath);
+    });
   });
 
   // Readiness probe: verifies DB and Redis are reachable.
@@ -367,6 +373,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
   // Feature routes, all of them under /api/v1. Health checks stay unversioned:
   // they are infrastructure, not part of the contract clients code against.
   server.decorate("pool", databasePool);
+  server.decorate("redis", redis);
   registerApiRoutes(server);
 
 

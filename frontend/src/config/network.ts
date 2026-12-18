@@ -106,8 +106,11 @@ export const ADMIN_PUBLIC_KEY =
 // (no `NEXT_PUBLIC_` prefix) in `src/app/api/fee-bump/route.ts`. It is never
 // exported from this module, which is imported by client components and
 // bundled into the browser — a `NEXT_PUBLIC_` secret key here would ship
-// straight into devtools (issue #807). Leave `SPONSOR_SECRET_KEY` unset to
-// have users pay their own small gas fee (~0.01–0.05 XLM) instead.
+// straight into devtools (issue #807). `next.config.mjs` also refuses to
+// build if `NEXT_PUBLIC_SPONSOR_SECRET_KEY`, or any other public variable that
+// holds a secret, is set (issue #806; see `public-env-guard.mjs`). Leave
+// `SPONSOR_SECRET_KEY` unset to have users pay their own small gas fee
+// (~0.01–0.05 XLM) instead.
 
 // ── Fee Model (basis points) ──────────────────────────────────────────────────
 // 2% total: 1.5% platform (accumulated fees) + 0.5% referrer

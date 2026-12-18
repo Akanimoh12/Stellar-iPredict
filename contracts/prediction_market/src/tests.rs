@@ -2827,6 +2827,8 @@ fn test_set_council_quorum_rejects_non_admin_and_zero() {
         t.client.try_set_council_quorum(&t.admin, &0),
         Err(Ok(MarketError::InvalidQuorum))
     );
+}
+
 // ── #1154: reentrancy-style guard around claim payout ───────────────────────
 //
 // claim must persist entry.claimed BEFORE any external call (token transfer,
@@ -2864,7 +2866,7 @@ fn test_nested_claim_during_payout_fails_and_pays_once() {
     assert_eq!(t.xlm.balance(&alice) - alice_pre_claim, 196_0000000);
     assert_eq!(t.xlm.balance(&t.market_id), contract_pre_claim - 196_0000000);
     // The persisted flag is set, so any later client-level claim also fails.
-    let bet = t.client.get_bet(&id, &alice).unwrap();
+    let bet = t.client.get_bet(&id, &alice);
     assert!(bet.claimed);
     assert!(t.client.try_claim(&alice, &id).is_err());
 }
@@ -2891,8 +2893,8 @@ const ENTRYPOINT_MEM_CEILING: u64 = 2_000_000;
 fn entrypoint_budget(env: &Env, name: &str, call: impl FnOnce()) {
     env.budget().reset_default();
     call();
-    let cpu = env.budget().get_cpu_insns();
-    let mem = env.budget().get_mem_bytes();
+    let cpu = env.budget().cpu_instruction_cost();
+    let mem = env.budget().memory_bytes_cost();
     assert!(
         cpu > 0 && cpu <= ENTRYPOINT_CPU_CEILING,
         "entrypoint budget regression for {}: cpu instructions {} exceeds ceiling {}",
@@ -2941,4 +2943,23 @@ fn test_public_entrypoint_cpu_and_memory_budgets_under_realistic_state() {
     entrypoint_budget(&t.env, "claim", || {
         t.client.claim(&alice, &id);
     });
+}
+
+// ── #799: named constants keep their original values ─────────────────────────
+
+#[test]
+fn named_constants_match_previous_literals() {
+    assert_eq!(RATE_WINDOW_SECS, 3_600);
+    assert_eq!(MIN_MARKET_DURATION, 3_600);
+    assert_eq!(MAX_MARKET_DURATION, 31_536_000);
+    assert_eq!(CHALLENGE_WINDOW, 86_400);
+    assert_eq!(COUNCIL_WINDOW, 259_200);
+    assert_eq!(CANCELLATION_DEADLINE, 604_800);
+    assert_eq!(MIN_BET, 10_000_000);
+    assert_eq!(SUBMITTER_BOND, 100_0000000);
+    assert_eq!(DISPUTER_BOND, 200_0000000);
+    // The submitter's share of a forfeited bond is still exactly half.
+    for bond in [0_i128, 1, 3, DISPUTER_BOND, DISPUTER_BOND + 1] {
+        assert_eq!(bond * SUBMITTER_WIN_SHARE_BPS / BPS_DENOM, bond / 2);
+    }
 }

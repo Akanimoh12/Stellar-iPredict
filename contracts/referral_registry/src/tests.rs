@@ -22,6 +22,9 @@ struct TestSetup {
     leaderboard_id: Address,
     xlm_sac_id: Address,
     referral_id: Address,
+    // Used by the ipredict_token minter/approve tests (#1148, #1149).
+    token_client: ipredict_token::IPredictTokenContractClient<'static>,
+    market_id: Address,
 }
 
 fn setup() -> TestSetup {
@@ -59,6 +62,8 @@ fn setup() -> TestSetup {
     token_client.set_minter(&leaderboard_id);
     // Legacy: referral no longer mints directly, kept harmless.
     token_client.set_minter(&referral_id);
+    // The market contract is a minter on mainnet too (#1148 tests expect it).
+    token_client.set_minter(&market);
 
     // Register a SAC for native XLM
     let xlm_sac_id = env.register_stellar_asset_contract(admin.clone());
@@ -70,11 +75,13 @@ fn setup() -> TestSetup {
         env,
         client: referral_client,
         admin,
-        market,
+        market: market.clone(),
         token_id,
         leaderboard_id,
         xlm_sac_id,
         referral_id,
+        token_client,
+        market_id: market,
     }
 }
 
@@ -637,10 +644,6 @@ fn test_set_referral_limit_rejects_non_admin() {
 
 #[test]
 fn test_set_display_name_by_owner_updates_and_emits_event() {
-// ── #1152: admin clear of an abusive display name ───────────────────────────
-
-#[test]
-fn test_admin_clears_display_name_and_emits_event() {
     let t = setup();
     let user = Address::generate(&t.env);
     let no_ref: Option<Address> = None;
@@ -659,19 +662,6 @@ fn test_admin_clears_display_name_and_emits_event() {
     let event = DisplayNameSetEvent {
         user: user.clone(),
         display_name: long_name,
-        &String::from_str(&t.env, "OffensiveName"),
-        &no_ref,
-    );
-
-    t.client.clear_display_name(&t.admin, &user);
-
-    assert_eq!(t.client.get_display_name(&user), String::from_str(&t.env, ""));
-    // Registration itself survives the clear.
-    assert!(t.client.is_registered(&user));
-
-    let event = DisplayNameClearedEvent {
-        user: user.clone(),
-        cleared_by: t.admin.clone(),
     };
     assert_eq!(
         t.env.events().all().filter_by_contract(&t.referral_id),
@@ -711,23 +701,6 @@ fn test_set_display_name_enforces_length_bounds() {
     assert_eq!(
         t.client.try_register_referral(&late, &empty, &no_ref),
         Err(Ok(ReferralError::InvalidName))
-fn test_clear_display_name_rejects_non_admin() {
-    let t = setup();
-    let user = Address::generate(&t.env);
-    let rando = Address::generate(&t.env);
-    let no_ref: Option<Address> = None;
-    t.client.register_referral(
-        &user,
-        &String::from_str(&t.env, "Victim"),
-        &no_ref,
-    );
-    assert_eq!(
-        t.client.try_clear_display_name(&rando, &user),
-        Err(Ok(ReferralError::NotAdmin))
-    );
-    assert_eq!(
-        t.client.get_display_name(&user),
-        String::from_str(&t.env, "Victim")
     );
 }
 
@@ -819,7 +792,64 @@ fn test_approve_with_past_expiration_and_zero_amount_allowed() {
     // A future expiration still stores the full allowance.
     t.token_client.approve(&owner, &spender, &250_i128, &(now + 1_000));
     assert_eq!(t.token_client.allowance(&owner, &spender), 250);
-#[should_panic(expected = "Error(Contract, #9)")]
+}
+
+// ── #1152: admin clear of an abusive display name ───────────────────────────
+
+#[test]
+fn test_admin_clears_display_name_and_emits_event() {
+    let t = setup();
+    let user = Address::generate(&t.env);
+    let no_ref: Option<Address> = None;
+    t.client.register_referral(
+        &user,
+        &String::from_str(&t.env, "OffensiveName"),
+        &no_ref,
+    );
+
+    t.client.clear_display_name(&t.admin, &user);
+
+    assert_eq!(t.client.get_display_name(&user), String::from_str(&t.env, ""));
+    // Registration itself survives the clear.
+    assert!(t.client.is_registered(&user));
+
+    let event = DisplayNameClearedEvent {
+        user: user.clone(),
+        cleared_by: t.admin.clone(),
+    };
+    assert_eq!(
+        t.env.events().all().filter_by_contract(&t.referral_id),
+        vec![&t.env, (
+            t.referral_id.clone(),
+            event.topics(&t.env),
+            event.data(&t.env),
+        )],
+    );
+}
+
+#[test]
+fn test_clear_display_name_rejects_non_admin() {
+    let t = setup();
+    let user = Address::generate(&t.env);
+    let rando = Address::generate(&t.env);
+    let no_ref: Option<Address> = None;
+    t.client.register_referral(
+        &user,
+        &String::from_str(&t.env, "Victim"),
+        &no_ref,
+    );
+    assert_eq!(
+        t.client.try_clear_display_name(&rando, &user),
+        Err(Ok(ReferralError::NotAdmin))
+    );
+    assert_eq!(
+        t.client.get_display_name(&user),
+        String::from_str(&t.env, "Victim")
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #11)")] // NotRegistered
 fn test_clear_display_name_rejects_unregistered_user() {
     let t = setup();
     let nobody = Address::generate(&t.env);
@@ -844,4 +874,179 @@ fn test_admin_clears_legacy_display_name() {
         String::from_str(&t.env, "")
     );
     assert!(t.client.is_registered(&legacy_user));
+}
+
+// ── #802: display name length cap at registration ───────────────────────────
+// register_referral enforces MAX_DISPLAY_NAME_LEN bytes via InvalidName (#1151).
+
+fn name_of_len(env: &Env, len: usize) -> String {
+    let bytes = [b'a'; 64];
+    String::from_bytes(env, &bytes[..len])
+}
+
+#[test]
+fn test_display_name_at_limit_is_accepted() {
+    let t = setup();
+    let user = Address::generate(&t.env);
+    let name = name_of_len(&t.env, MAX_DISPLAY_NAME_LEN as usize);
+    t.client.register_referral(&user, &name, &None);
+    assert_eq!(t.client.get_display_name(&user), name);
+}
+
+#[test]
+fn test_display_name_over_limit_is_rejected() {
+    let t = setup();
+    let user = Address::generate(&t.env);
+    let res = t.client.try_register_referral(
+        &user,
+        &name_of_len(&t.env, MAX_DISPLAY_NAME_LEN as usize + 1),
+        &None,
+    );
+    assert_eq!(res, Err(Ok(ReferralError::InvalidName)));
+    assert!(!t.client.is_registered(&user));
+}
+
+#[test]
+fn test_display_name_limit_counts_bytes() {
+    let t = setup();
+    let user = Address::generate(&t.env);
+    // 17 two-byte characters = 34 bytes: under 32 characters, over 32 bytes.
+    let name = String::from_str(&t.env, "ééééééééééééééééé");
+    assert_eq!(name.len(), 34);
+    let res = t.client.try_register_referral(&user, &name, &None);
+    assert_eq!(res, Err(Ok(ReferralError::InvalidName)));
+}
+
+// ── #803: self referral and referral cycles ──────────────────────────────────
+
+fn register(t: &TestSetup, user: &Address, referrer: Option<&Address>) {
+    t.client.register_referral(user, &String::from_str(&t.env, "u"), &referrer.cloned());
+}
+
+#[test]
+fn test_self_referral_returns_error_and_registers_nothing() {
+    let t = setup();
+    let user = Address::generate(&t.env);
+    let res = t.client.try_register_referral(
+        &user,
+        &String::from_str(&t.env, "SelfRef"),
+        &Some(user.clone()),
+    );
+    assert_eq!(res, Err(Ok(ReferralError::SelfReferral)));
+    assert!(!t.client.is_registered(&user));
+    assert_eq!(t.client.get_referral_count(&user), 0);
+}
+
+#[test]
+fn test_two_party_cycle_is_rejected() {
+    let t = setup();
+    let a = Address::generate(&t.env);
+    let b = Address::generate(&t.env);
+
+    register(&t, &a, Some(&b)); // A -> B, B not registered yet
+    let res = t.client.try_register_referral(
+        &b,
+        &String::from_str(&t.env, "B"),
+        &Some(a.clone()), // B -> A would close A -> B -> A
+    );
+    assert_eq!(res, Err(Ok(ReferralError::ReferralCycle)));
+    assert!(!t.client.is_registered(&b));
+    assert_eq!(t.client.get_referral_count(&a), 0);
+}
+
+#[test]
+fn test_longer_cycle_is_rejected() {
+    let t = setup();
+    let a = Address::generate(&t.env);
+    let b = Address::generate(&t.env);
+    let c = Address::generate(&t.env);
+
+    register(&t, &a, Some(&b)); // A -> B
+    register(&t, &b, Some(&c)); // B -> C
+    let res = t.client.try_register_referral(
+        &c,
+        &String::from_str(&t.env, "C"),
+        &Some(a.clone()), // C -> A would close A -> B -> C -> A
+    );
+    assert_eq!(res, Err(Ok(ReferralError::ReferralCycle)));
+    assert!(!t.client.is_registered(&c));
+}
+
+#[test]
+fn test_referenced_user_may_join_an_unrelated_chain() {
+    let t = setup();
+    let a = Address::generate(&t.env);
+    let b = Address::generate(&t.env);
+    let x = Address::generate(&t.env);
+    let y = Address::generate(&t.env);
+
+    register(&t, &a, Some(&b)); // B has been referenced before registering
+    register(&t, &x, Some(&y)); // unrelated chain X -> Y
+    register(&t, &b, Some(&x)); // B -> X -> Y: no cycle
+    assert_eq!(t.client.get_referrer(&b), Some(x.clone()));
+    assert_eq!(t.client.get_referral_count(&x), 1);
+}
+
+#[test]
+fn test_cycle_check_follows_legacy_referrers() {
+    let t = setup();
+    let legacy = Address::generate(&t.env);
+    let newcomer = Address::generate(&t.env);
+
+    // Pre-upgrade registration: legacy -> newcomer, stored under the old keys.
+    t.env.as_contract(&t.referral_id, || {
+        t.env.storage().persistent().set(&DataKey::Registered(legacy.clone()), &true);
+        t.env.storage().persistent().set(&DataKey::Referrer(legacy.clone()), &newcomer);
+        t.env.storage().persistent().set(&DataKey::ReferralCount(newcomer.clone()), &1u32);
+    });
+
+    let res = t.client.try_register_referral(
+        &newcomer,
+        &String::from_str(&t.env, "N"),
+        &Some(legacy.clone()),
+    );
+    assert_eq!(res, Err(Ok(ReferralError::ReferralCycle)));
+}
+
+/// Build C0 -> C1 -> ... -> C(len), registering C0..C(len-1); returns C0.
+fn build_chain(t: &TestSetup, len: u32) -> Address {
+    let first = Address::generate(&t.env);
+    let mut current = first.clone();
+    for _ in 0..len {
+        let next = Address::generate(&t.env);
+        register(t, &current, Some(&next));
+        current = next;
+    }
+    first
+}
+
+#[test]
+fn test_chain_within_depth_limit_is_accepted() {
+    let t = setup();
+    let x = Address::generate(&t.env);
+    register(&t, &Address::generate(&t.env), Some(&x)); // X referenced before registering
+
+    let head = build_chain(&t, MAX_REFERRAL_CHAIN_DEPTH);
+    register(&t, &x, Some(&head));
+    assert_eq!(t.client.get_referrer(&x), Some(head));
+}
+
+#[test]
+fn test_chain_beyond_depth_limit_is_rejected_for_referenced_user() {
+    let t = setup();
+    let x = Address::generate(&t.env);
+    register(&t, &Address::generate(&t.env), Some(&x)); // X referenced before registering
+
+    let head = build_chain(&t, MAX_REFERRAL_CHAIN_DEPTH + 1);
+    let res = t.client.try_register_referral(
+        &x,
+        &String::from_str(&t.env, "X"),
+        &Some(head.clone()),
+    );
+    assert_eq!(res, Err(Ok(ReferralError::ReferralChainTooDeep)));
+
+    // A user nobody has referenced can never close a cycle: no walk needed.
+    let fresh = Address::generate(&t.env);
+    register(&t, &fresh, Some(&head));
+    assert_eq!(t.client.get_referrer(&fresh), Some(head));
 }

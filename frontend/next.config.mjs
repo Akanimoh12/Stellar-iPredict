@@ -1,8 +1,13 @@
 import { createRequire } from "module";
+import { assertNoPublicSecrets } from "./src/config/public-env-guard.mjs";
 const require = createRequire(import.meta.url);
 const withBundleAnalyzer = require("@next/bundle-analyzer")({
   enabled: process.env.ANALYZE === "true",
 });
+
+// Fail fast if a NEXT_PUBLIC_ variable would ship a secret (e.g. a sponsor
+// secret key) into the client bundle. See src/config/public-env-guard.mjs.
+assertNoPublicSecrets(process.env);
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {

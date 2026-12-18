@@ -14,7 +14,7 @@ use ipredict_token::IPredictTokenContract;
 use leaderboard::LeaderboardContract;
 use referral_registry::ReferralRegistryContract;
 
-// ── Test Infrastructure ───────────────────────────────────────────────────────
+// â”€â”€ Test Infrastructure â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 pub(crate) struct TestSetup {
     pub(crate) env: Env,
@@ -209,7 +209,7 @@ pub(crate) fn advance_time(env: &Env, secs: u64) {
     });
 }
 
-// ── 1. Initialize ─────────────────────────────────────────────────────────────
+// â”€â”€ 1. Initialize â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_initialize() {
@@ -218,7 +218,7 @@ fn test_initialize() {
     assert_eq!(t.client.get_accumulated_fees(), 0);
 }
 
-// ── 2. Create market ─────────────────────────────────────────────────────────
+// â”€â”€ 2. Create market â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_create_market() {
@@ -235,7 +235,7 @@ fn test_create_market() {
     assert_eq!(market.bet_count, 0);
 }
 
-// ── 3. Place YES bet ──────────────────────────────────────────────────────────
+// â”€â”€ 3. Place YES bet â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_place_yes_bet() {
@@ -260,7 +260,7 @@ fn test_place_yes_bet() {
     assert_eq!(t.client.get_bet_gross(&id, &user), 100_0000000);
 }
 
-// ── 4. Place NO bet ───────────────────────────────────────────────────────────
+// â”€â”€ 4. Place NO bet â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_place_no_bet() {
@@ -276,7 +276,7 @@ fn test_place_no_bet() {
     assert_eq!(market.total_no, 98_0000000);
 }
 
-// ── 5. Fee: full 2% to AccumulatedFees when no referrer ──────────────────────
+// â”€â”€ 5. Fee: full 2% to AccumulatedFees when no referrer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_fee_full_2_percent_no_referrer() {
@@ -289,7 +289,7 @@ fn test_fee_full_2_percent_no_referrer() {
     assert_eq!(t.client.get_accumulated_fees(), 2_0000000);
 }
 
-// ── 6. Fee split with referrer ────────────────────────────────────────────────
+// â”€â”€ 6. Fee split with referrer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_fee_split_with_referrer() {
@@ -312,7 +312,7 @@ fn test_fee_split_with_referrer() {
     assert_eq!(t.leaderboard_client.get_points(&referrer), 3);
 }
 
-// ── 7. Reject bet on expired market ──────────────────────────────────────────
+// â”€â”€ 7. Reject bet on expired market â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #5)")]
@@ -325,7 +325,7 @@ fn test_reject_bet_expired_market() {
     t.client.place_bet(&user, &id, &true, &100_0000000_i128);
 }
 
-// ── 8. Reject bet on resolved market ─────────────────────────────────────────
+// â”€â”€ 8. Reject bet on resolved market â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #7)")]
@@ -344,7 +344,7 @@ fn test_reject_bet_resolved_market() {
     t.client.place_bet(&user2, &id, &false, &50_0000000_i128);
 }
 
-// ── 9. Reject bet on cancelled market ────────────────────────────────────────
+// â”€â”€ 9. Reject bet on cancelled market â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #8)")]
@@ -357,7 +357,7 @@ fn test_reject_bet_cancelled_market() {
     t.client.place_bet(&user, &id, &true, &100_0000000_i128);
 }
 
-// ── 10. Reject bet below minimum ─────────────────────────────────────────────
+// â”€â”€ 10. Reject bet below minimum â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #10)")]
@@ -369,7 +369,7 @@ fn test_reject_bet_below_minimum() {
     t.client.place_bet(&user, &id, &true, &5_000_000_i128);
 }
 
-// ── 11. Increase existing position ───────────────────────────────────────────
+// â”€â”€ 11. Increase existing position â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_increase_position_same_side() {
@@ -392,7 +392,7 @@ fn test_increase_position_same_side() {
     assert_eq!(market.bet_count, 1);
 }
 
-// ── 12. Reject opposite-side bet ─────────────────────────────────────────────
+// â”€â”€ 12. Reject opposite-side bet â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #11)")]
@@ -405,7 +405,7 @@ fn test_reject_opposite_side_bet() {
     t.client.place_bet(&user, &id, &false, &50_0000000_i128);
 }
 
-// ── 13. Resolve market ───────────────────────────────────────────────────────
+// â”€â”€ 13. Resolve market â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_resolve_market() {
@@ -422,7 +422,7 @@ fn test_resolve_market() {
     assert!(market.outcome);
 }
 
-// ── 14. Resolver (non-admin) can resolve ─────────────────────────────────────
+// â”€â”€ 14. Resolver (non-admin) can resolve â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_resolver_can_resolve() {
@@ -458,7 +458,7 @@ fn test_resolver_registry_removes_addresses() {
     assert!(!t.client.is_resolver(&first));
 }
 
-// ── 15. Non-resolver cannot resolve ──────────────────────────────────────────
+// â”€â”€ 15. Non-resolver cannot resolve â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #16)")]
@@ -474,7 +474,7 @@ fn test_reject_resolve_market_non_resolver() {
     t.client.resolve_market(&rando, &id, &true);
 }
 
-// ── 16. Reject double resolution ─────────────────────────────────────────────
+// â”€â”€ 16. Reject double resolution â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #7)")]
@@ -490,7 +490,7 @@ fn test_reject_double_resolution() {
     t.client.resolve_market(&t.admin, &id, &false);
 }
 
-// ── 17. Claim-style cancel: admin marks cancelled, bettors pull refunds ───────
+// â”€â”€ 17. Claim-style cancel: admin marks cancelled, bettors pull refunds â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_cancel_market_claim_style_refund() {
@@ -507,7 +507,7 @@ fn test_cancel_market_claim_style_refund() {
     t.client.place_bet(&alice, &id, &true, &100_0000000_i128);
     t.client.place_bet(&bob, &id, &false, &50_0000000_i128);
 
-    // Admin cancels — O(1) gas, no transfers here
+    // Admin cancels â€” O(1) gas, no transfers here
     t.client.cancel_market(&t.admin, &id);
     assert!(t.client.get_market(&id).cancelled);
 
@@ -526,7 +526,7 @@ fn test_cancel_market_claim_style_refund() {
     assert_eq!(t.xlm.balance(&bob), bob_before);
 }
 
-// ── 18. Cancel refund is idempotent — double refund rejected ──────────────────
+// â”€â”€ 18. Cancel refund is idempotent â€” double refund rejected â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #13)")]
@@ -541,7 +541,7 @@ fn test_cancel_refund_double_claim_rejected() {
     t.client.cancel_refund(&user, &id); // should fail: NoBetFound (gross zeroed)
 }
 
-// ── 19. cancel_refund on non-cancelled market rejected ────────────────────────
+// â”€â”€ 19. cancel_refund on non-cancelled market rejected â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #19)")]
@@ -551,11 +551,11 @@ fn test_cancel_refund_non_cancelled_rejected() {
     let user = Address::generate(&t.env);
     fund_user(&t, &user, 200_0000000);
     t.client.place_bet(&user, &id, &true, &100_0000000_i128);
-    // Market NOT cancelled — should return MarketNotCancelled
+    // Market NOT cancelled â€” should return MarketNotCancelled
     t.client.cancel_refund(&user, &id);
 }
 
-// ── 20. Reject cancel on resolved market ─────────────────────────────────────
+// â”€â”€ 20. Reject cancel on resolved market â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #7)")]
@@ -571,7 +571,7 @@ fn test_reject_cancel_resolved_market() {
     t.client.cancel_market(&t.admin, &id);
 }
 
-// ── 21. Claim as winner ───────────────────────────────────────────────────────
+// â”€â”€ 21. Claim as winner â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_claim_winner() {
@@ -598,7 +598,7 @@ fn test_claim_winner() {
     assert_eq!(t.token_client.balance(&alice), 10_0000000);
 }
 
-// ── 22. Claim as loser ───────────────────────────────────────────────────────
+// â”€â”€ 22. Claim as loser â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_claim_loser() {
@@ -623,7 +623,7 @@ fn test_claim_loser() {
     assert_eq!(t.token_client.balance(&bob), 2_0000000);
 }
 
-// ── 23. Reject double claim ───────────────────────────────────────────────────
+// â”€â”€ 23. Reject double claim â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #12)")]
@@ -640,7 +640,7 @@ fn test_reject_double_claim() {
     t.client.claim(&user, &id);
 }
 
-// ── 24. Reject claim on unresolved market ────────────────────────────────────
+// â”€â”€ 24. Reject claim on unresolved market â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #9)")]
@@ -653,7 +653,7 @@ fn test_reject_claim_unresolved() {
     t.client.claim(&user, &id);
 }
 
-// ── 25. Reject claim on cancelled market ─────────────────────────────────────
+// â”€â”€ 25. Reject claim on cancelled market â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #8)")]
@@ -667,7 +667,7 @@ fn test_reject_claim_cancelled() {
     t.client.claim(&user, &id);
 }
 
-// ── 26. Admin withdraw fees ──────────────────────────────────────────────────
+// â”€â”€ 26. Admin withdraw fees â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_withdraw_fees() {
@@ -687,7 +687,7 @@ fn test_withdraw_fees() {
     assert_eq!(t.xlm.balance(&t.admin), admin_xlm_before + fees_before);
 }
 
-// ── 27. Fee recipient can withdraw ───────────────────────────────────────────
+// â”€â”€ 27. Fee recipient can withdraw â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_fee_recipient_withdraw() {
@@ -708,7 +708,7 @@ fn test_fee_recipient_withdraw() {
     assert_eq!(t.client.get_accumulated_fees(), 0);
 }
 
-// ── 28. Non-authorized cannot withdraw fees ───────────────────────────────────
+// â”€â”€ 28. Non-authorized cannot withdraw fees â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #18)")]
@@ -722,7 +722,7 @@ fn test_reject_withdraw_fees_non_admin() {
     t.client.withdraw_fees(&rando, &rando);
 }
 
-// ── 29. Bettor index enumeration ─────────────────────────────────────────────
+// â”€â”€ 29. Bettor index enumeration â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_bettor_index_enumeration() {
@@ -746,7 +746,7 @@ fn test_bettor_index_enumeration() {
     assert_eq!(bettors.get(2).unwrap(), charlie);
 }
 
-// ── 30. Referrer earns 3 bonus points per referred bet ───────────────────────
+// â”€â”€ 30. Referrer earns 3 bonus points per referred bet â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_referrer_bonus_points_per_bet() {
@@ -768,7 +768,7 @@ fn test_referrer_bonus_points_per_bet() {
     assert_eq!(t.leaderboard_client.get_points(&referrer), 6);
 }
 
-// ── 31. Spam guard: TooManyBets ──────────────────────────────────────────────
+// â”€â”€ 31. Spam guard: TooManyBets â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #17)")]
@@ -783,7 +783,7 @@ fn test_reject_too_many_bets() {
     }
 }
 
-// ── 32. Market creation rate limiting ────────────────────────────────────────
+// â”€â”€ 32. Market creation rate limiting â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_market_creation_rate_limit_allows_up_to_max() {
@@ -850,7 +850,7 @@ fn test_market_creation_rate_limit_resets_after_window() {
     assert_eq!(id, 11);
 }
 
-// ── 33. Double initialization rejected ───────────────────────────────────────
+// â”€â”€ 33. Double initialization rejected â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #1)")]
@@ -863,7 +863,7 @@ fn test_double_init_rejected() {
     t.client.initialize(&t.admin, &tok2, &ref2, &lb2, &xlm2);
 }
 
-// ── 34. Resolve before deadline rejected ─────────────────────────────────────
+// â”€â”€ 34. Resolve before deadline rejected â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #6)")]
@@ -877,7 +877,7 @@ fn test_reject_resolve_before_deadline() {
     t.client.resolve_market(&t.admin, &id, &true);
 }
 
-// ── 35. Withdraw fees when zero ───────────────────────────────────────────────
+// â”€â”€ 35. Withdraw fees when zero â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #15)")]
@@ -886,7 +886,7 @@ fn test_withdraw_fees_zero() {
     t.client.withdraw_fees(&t.admin, &t.admin);
 }
 
-// ── 36. Claim with no bet → NoBetFound ───────────────────────────────────────
+// â”€â”€ 36. Claim with no bet â†’ NoBetFound â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #13)")]
@@ -903,7 +903,7 @@ fn test_claim_no_bet_found() {
     t.client.claim(&stranger, &id);
 }
 
-// ── 37. Non-admin create market rejected ─────────────────────────────────────
+// â”€â”€ 37. Non-admin create market rejected â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #3)")]
@@ -919,7 +919,7 @@ fn test_reject_create_market_non_admin() {
     );
 }
 
-// ── 38. Non-admin cancel rejected ────────────────────────────────────────────
+// â”€â”€ 38. Non-admin cancel rejected â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #3)")]
@@ -930,7 +930,7 @@ fn test_reject_cancel_market_non_admin() {
     t.client.cancel_market(&rando, &id);
 }
 
-// ── 39. Market not found ─────────────────────────────────────────────────────
+// â”€â”€ 39. Market not found â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #4)")]
@@ -939,7 +939,7 @@ fn test_market_not_found() {
     t.client.get_market(&999);
 }
 
-// ── 40. Multiple markets with categories ─────────────────────────────────────
+// â”€â”€ 40. Multiple markets with categories â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_create_multiple_markets() {
@@ -964,7 +964,7 @@ fn test_create_multiple_markets() {
     assert_eq!(t.client.get_market(&id2).category, Category::Sports);
 }
 
-// ── 41. One-sided markets cannot resolve, regardless of outcome ───────────────
+// â”€â”€ 41. One-sided markets cannot resolve, regardless of outcome â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_reject_resolve_one_sided_markets_for_both_sides_and_outcomes() {
@@ -986,7 +986,7 @@ fn test_reject_resolve_one_sided_markets_for_both_sides_and_outcomes() {
     }
 }
 
-// ── 42. Cancel accumulates fees on multiple bets correctly ────────────────────
+// â”€â”€ 42. Cancel accumulates fees on multiple bets correctly â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_cancel_fees_zeroed_correctly() {
@@ -1011,9 +1011,9 @@ fn test_cancel_fees_zeroed_correctly() {
     t.client.cancel_refund(&bob, &id);
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // 42. COMPREHENSIVE END-TO-END INTEGRATION TEST
-// ═══════════════════════════════════════════════════════════════════════════════
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 
 #[test]
 fn test_e2e_full_inter_contract_flow() {
@@ -1042,7 +1042,7 @@ fn test_e2e_full_inter_contract_flow() {
     );
     assert_eq!(market_id, 1);
 
-    // Alice bets YES 100 XLM — has referrer
+    // Alice bets YES 100 XLM â€” has referrer
     t.client.place_bet(&alice, &market_id, &true, &100_0000000_i128);
     assert_eq!(t.client.get_accumulated_fees(), 1_5000000);
     assert_eq!(t.xlm.balance(&referrer), 5000000);
@@ -1052,7 +1052,7 @@ fn test_e2e_full_inter_contract_flow() {
     assert_eq!(t.client.get_market(&market_id).total_yes, 98_0000000);
     assert_eq!(t.client.get_bet_gross(&market_id, &alice), 100_0000000);
 
-    // Bob bets NO 200 XLM — no referrer
+    // Bob bets NO 200 XLM â€” no referrer
     t.client.place_bet(&bob, &market_id, &false, &200_0000000_i128);
     assert_eq!(t.client.get_accumulated_fees(), 5_5000000);
     // total_bets now = won+lost (0 before claim)
@@ -1100,7 +1100,7 @@ fn test_e2e_full_inter_contract_flow() {
     assert_eq!(t.client.get_accumulated_fees(), 0);
     assert_eq!(t.xlm.balance(&treasury), treasury_before + fees_total);
 
-    // Create second market, bet, then cancel — verify claim-style refund
+    // Create second market, bet, then cancel â€” verify claim-style refund
     let market2 = t.client.create_market(
         &t.admin,
         &String::from_str(&t.env, "Will DOGE hit $1?"),
@@ -1121,9 +1121,9 @@ fn test_e2e_full_inter_contract_flow() {
     assert_eq!(t.xlm.balance(&charlie), charlie_before);
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // OPTIMISTIC ORACLE STATE MACHINE
-// ═══════════════════════════════════════════════════════════════════════════════
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 
 const SUB_BOND: i128 = 100_0000000; // SUBMITTER_BOND
 const DIS_BOND: i128 = 200_0000000; // DISPUTER_BOND
@@ -1136,7 +1136,7 @@ struct OracleMarket {
     no_bettor: Address,
 }
 
-/// A market with 100 XLM on each side, already past `end_time` — the state
+/// A market with 100 XLM on each side, already past `end_time` â€” the state
 /// every oracle submission starts from. Both sides are funded so resolution
 /// never sweeps the pool into fees, keeping bond math easy to assert.
 fn expired_market_with_bets(t: &TestSetup) -> OracleMarket {
@@ -1171,7 +1171,7 @@ fn assert_market_events(t: &TestSetup, expected: Vec<(Address, Vec<Val>, Val)>) 
     assert_eq!(t.env.events().all().filter_by_contract(&t.market_id), expected);
 }
 
-// ── 43. submit_outcome escrows the bond and opens the challenge window ────────
+// â”€â”€ 43. submit_outcome escrows the bond and opens the challenge window â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_submit_outcome_escrows_bond_and_opens_window() {
@@ -1204,7 +1204,7 @@ fn test_submit_outcome_escrows_bond_and_opens_window() {
     assert!(!t.client.get_market(&m.id).resolved);
 }
 
-// ── 44. submit_outcome emits oracle:submitted ────────────────────────────────
+// â”€â”€ 44. submit_outcome emits oracle:submitted â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_submit_outcome_emits_event() {
@@ -1225,7 +1225,7 @@ fn test_submit_outcome_emits_event() {
     })]);
 }
 
-// ── 45. Double submission rejected ───────────────────────────────────────────
+// â”€â”€ 45. Double submission rejected â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #21)")]
@@ -1239,7 +1239,7 @@ fn test_reject_double_submission() {
     t.client.submit_outcome(&second, &m.id, &false, &SUB_BOND);
 }
 
-// ── 46. Submission rejected before the market expires ────────────────────────
+// â”€â”€ 46. Submission rejected before the market expires â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #6)")]
@@ -1250,7 +1250,7 @@ fn test_reject_submit_before_market_expiry() {
     t.client.submit_outcome(&submitter, &id, &true, &SUB_BOND);
 }
 
-// ── 47. Submission rejected on an already resolved market ────────────────────
+// â”€â”€ 47. Submission rejected on an already resolved market â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #7)")]
@@ -1263,7 +1263,7 @@ fn test_reject_submit_on_resolved_market() {
     t.client.submit_outcome(&submitter, &m.id, &true, &SUB_BOND);
 }
 
-// ── 48. Submission rejected on a cancelled market ────────────────────────────
+// â”€â”€ 48. Submission rejected on a cancelled market â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #8)")]
@@ -1276,7 +1276,7 @@ fn test_reject_submit_on_cancelled_market() {
     t.client.submit_outcome(&submitter, &m.id, &true, &SUB_BOND);
 }
 
-// ── 49. Submission below the minimum bond rejected ───────────────────────────
+// â”€â”€ 49. Submission below the minimum bond rejected â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #27)")]
@@ -1287,7 +1287,7 @@ fn test_reject_submit_bond_below_minimum() {
     t.client.submit_outcome(&submitter, &m.id, &true, &(SUB_BOND - 1));
 }
 
-// ── 50. Submission on a non-existent market rejected ─────────────────────────
+// â”€â”€ 50. Submission on a non-existent market rejected â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #4)")]
@@ -1297,7 +1297,7 @@ fn test_reject_submit_unknown_market() {
     t.client.submit_outcome(&submitter, &999_u64, &true, &SUB_BOND);
 }
 
-// ── 51. challenge escrows the larger bond and escalates ──────────────────────
+// â”€â”€ 51. challenge escrows the larger bond and escalates â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_challenge_escalates_to_council() {
@@ -1322,12 +1322,12 @@ fn test_challenge_escalates_to_council() {
     assert_eq!(sub.challenger_bond, DIS_BOND);
     assert_eq!(sub.escalated_at, challenged_at);
     assert_eq!(sub.council_deadline, challenged_at + COUNCIL_WINDOW_SECS);
-    // The disputed outcome is unchanged — the council decides it
+    // The disputed outcome is unchanged â€” the council decides it
     assert!(sub.outcome);
     assert!(!t.client.get_market(&m.id).resolved);
 }
 
-// ── 52. challenge emits oracle:challenged and oracle:escalated ───────────────
+// â”€â”€ 52. challenge emits oracle:challenged and oracle:escalated â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_challenge_emits_challenged_and_escalated_events() {
@@ -1363,7 +1363,7 @@ fn test_challenge_emits_challenged_and_escalated_events() {
     ]);
 }
 
-// ── 53. Challenge below the disputer minimum rejected ────────────────────────
+// â”€â”€ 53. Challenge below the disputer minimum rejected â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #27)")]
@@ -1377,7 +1377,7 @@ fn test_reject_challenge_below_disputer_minimum() {
     t.client.challenge(&challenger, &m.id, &(DIS_BOND - 1));
 }
 
-// ── 54. Challenge must exceed the submitter's bond, not just the minimum ─────
+// â”€â”€ 54. Challenge must exceed the submitter's bond, not just the minimum â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #27)")]
@@ -1392,7 +1392,7 @@ fn test_reject_challenge_not_larger_than_submitter_bond() {
     t.client.challenge(&challenger, &m.id, &DIS_BOND); // equal, not larger
 }
 
-// ── 55. Challenge after the window closes rejected ───────────────────────────
+// â”€â”€ 55. Challenge after the window closes rejected â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #25)")]
@@ -1407,7 +1407,7 @@ fn test_reject_challenge_after_window() {
     t.client.challenge(&challenger, &m.id, &DIS_BOND);
 }
 
-// ── 56. Challenge without a submission rejected ──────────────────────────────
+// â”€â”€ 56. Challenge without a submission rejected â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #22)")]
@@ -1418,7 +1418,7 @@ fn test_reject_challenge_without_submission() {
     t.client.challenge(&challenger, &m.id, &DIS_BOND);
 }
 
-// ── 57. Second challenge on an escalated market rejected ─────────────────────
+// â”€â”€ 57. Second challenge on an escalated market rejected â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #23)")]
@@ -1434,7 +1434,7 @@ fn test_reject_double_challenge() {
     t.client.challenge(&second, &m.id, &(DIS_BOND + 1));
 }
 
-// ── 58. Happy path: unchallenged submission finalizes and returns the bond ───
+// â”€â”€ 58. Happy path: unchallenged submission finalizes and returns the bond â”€â”€â”€
 
 #[test]
 fn test_unchallenged_finalize() {
@@ -1464,7 +1464,7 @@ fn test_unchallenged_finalize() {
         finalized_at,
     })]);
 
-    // Bond returned in full — nothing is skimmed from an unchallenged submission
+    // Bond returned in full â€” nothing is skimmed from an unchallenged submission
     assert_eq!(t.xlm.balance(&submitter), SUB_BOND);
     assert_eq!(t.xlm.balance(&t.market_id), contract_after_submit - SUB_BOND);
     assert_eq!(t.client.get_accumulated_fees(), fees_before);
@@ -1479,7 +1479,7 @@ fn test_unchallenged_finalize() {
     assert_eq!(sub.finalized_at, finalized_at);
 }
 
-// ── 59. Winner can claim after an oracle finalization ────────────────────────
+// â”€â”€ 59. Winner can claim after an oracle finalization â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_claim_after_unchallenged_finalize() {
@@ -1493,14 +1493,14 @@ fn test_claim_after_unchallenged_finalize() {
 
     let before = t.xlm.balance(&m.yes_bettor);
     t.client.claim(&m.yes_bettor, &m.id);
-    // 98 net YES against a 196 pool → the whole pool
+    // 98 net YES against a 196 pool â†’ the whole pool
     assert_eq!(t.xlm.balance(&m.yes_bettor) - before, 196_0000000);
 
     t.client.claim(&m.no_bettor, &m.id);
     assert_eq!(t.leaderboard_client.get_stats(&m.no_bettor).lost_bets, 1);
 }
 
-// ── 60. Finalize before the window closes rejected ───────────────────────────
+// â”€â”€ 60. Finalize before the window closes rejected â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #24)")]
@@ -1514,7 +1514,7 @@ fn test_reject_finalize_before_window_closes() {
     t.client.finalize_outcome(&m.id);
 }
 
-// ── 61. Finalize on an escalated market rejected — the council must rule ─────
+// â”€â”€ 61. Finalize on an escalated market rejected â€” the council must rule â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #23)")]
@@ -1530,7 +1530,7 @@ fn test_reject_finalize_escalated_market() {
     t.client.finalize_outcome(&m.id);
 }
 
-// ── 62. Double finalize rejected ─────────────────────────────────────────────
+// â”€â”€ 62. Double finalize rejected â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #26)")]
@@ -1545,7 +1545,7 @@ fn test_reject_double_finalize() {
     t.client.finalize_outcome(&m.id);
 }
 
-// ── 63. Finalize without a submission rejected ───────────────────────────────
+// â”€â”€ 63. Finalize without a submission rejected â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #22)")]
@@ -1555,7 +1555,7 @@ fn test_reject_finalize_without_submission() {
     t.client.finalize_outcome(&m.id);
 }
 
-// ── 64. Council upholds the submission — bond math + conservation ────────────
+// â”€â”€ 64. Council upholds the submission â€” bond math + conservation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_council_member_cannot_repeat_same_side_vote() {
@@ -1626,7 +1626,7 @@ fn test_council_upholds_submission_bond_math() {
     assert_eq!(t.xlm.balance(&challenger), 0);
 
     // Bond conservation: every stroop of escrow is either paid out or credited
-    // to the protocol — the contract keeps exactly the protocol credit.
+    // to the protocol â€” the contract keeps exactly the protocol credit.
     assert_eq!(
         expected_submitter_payout + 0 + expected_protocol_credit,
         SUB_BOND + DIS_BOND,
@@ -1643,7 +1643,7 @@ fn test_council_upholds_submission_bond_math() {
     assert_eq!(t.client.get_oracle_submission(&m.id).state, OracleState::Finalized);
 }
 
-// ── 65. Council sides with the disputer — bond math + conservation ───────────
+// â”€â”€ 65. Council sides with the disputer â€” bond math + conservation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_council_sides_with_disputer_bond_math() {
@@ -1662,7 +1662,7 @@ fn test_council_sides_with_disputer_bond_math() {
     let expected_council_fee = SUB_BOND / 10;
     let expected_challenger_payout = DIS_BOND + SUB_BOND - expected_council_fee;
 
-    // Council rules NO — the challenger was right
+    // Council rules NO â€” the challenger was right
     let council = Address::generate(&t.env);
     t.client.add_resolver(&t.admin, &council);
     let finalized_at = t.client.get_oracle_submission(&m.id).council_deadline;
@@ -1697,7 +1697,7 @@ fn test_council_sides_with_disputer_bond_math() {
     assert_eq!(t.client.get_oracle_submission(&m.id).state, OracleState::Finalized);
 }
 
-// ── 66. Non-resolver cannot rule on an escalated market ──────────────────────
+// â”€â”€ 66. Non-resolver cannot rule on an escalated market â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #16)")]
@@ -1714,7 +1714,7 @@ fn test_reject_resolve_challenge_non_resolver() {
     t.client.resolve_challenge(&rando, &m.id, &false);
 }
 
-// ── 67. Council cannot rule on a market that was never challenged ────────────
+// â”€â”€ 67. Council cannot rule on a market that was never challenged â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #26)")]
@@ -1727,7 +1727,7 @@ fn test_reject_resolve_challenge_when_not_escalated() {
     council_ruling(&t, &t.admin, m.id, true);
 }
 
-// ── 68. Council cannot rule twice ────────────────────────────────────────────
+// â”€â”€ 68. Council cannot rule twice â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #26)")]
@@ -1743,7 +1743,7 @@ fn test_reject_double_council_ruling() {
     council_ruling(&t, &t.admin, m.id, false);
 }
 
-// ── 69. Out-of-band resolution still releases an unchallenged bond ───────────
+// â”€â”€ 69. Out-of-band resolution still releases an unchallenged bond â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_finalize_releases_bond_when_market_resolved_out_of_band() {
@@ -1764,7 +1764,7 @@ fn test_finalize_releases_bond_when_market_resolved_out_of_band() {
     assert_eq!(t.client.get_oracle_submission(&m.id).state, OracleState::Finalized);
 }
 
-// ── 70. Submissions are per-market and independent ───────────────────────────
+// â”€â”€ 70. Submissions are per-market and independent â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_submissions_are_isolated_per_market() {
@@ -1788,7 +1788,7 @@ fn test_submissions_are_isolated_per_market() {
     assert_eq!(t.client.get_oracle_submission(&m2.id).state, OracleState::Submitted);
 }
 
-// ── 71. Reading a submission that does not exist ─────────────────────────────
+// â”€â”€ 71. Reading a submission that does not exist â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #22)")]
@@ -1797,7 +1797,7 @@ fn test_get_oracle_submission_not_found() {
     t.client.get_oracle_submission(&1_u64);
 }
 
-// ── 72. A cancelled market still settles escalated bonds ─────────────────────
+// â”€â”€ 72. A cancelled market still settles escalated bonds â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_council_settles_bonds_on_cancelled_market() {
@@ -1810,18 +1810,18 @@ fn test_council_settles_bonds_on_cancelled_market() {
     t.client.challenge(&challenger, &m.id, &DIS_BOND);
     t.client.cancel_market(&t.admin, &m.id);
 
-    // The ruling still runs so the bonds are never stranded in escrow …
+    // The ruling still runs so the bonds are never stranded in escrow â€¦
     council_ruling(&t, &t.admin, m.id, false);
     assert_eq!(t.xlm.balance(&challenger), DIS_BOND + SUB_BOND - SUB_BOND / 10);
     assert_eq!(t.client.get_oracle_submission(&m.id).state, OracleState::Finalized);
 
-    // … but a cancelled market is not resolved by the council
+    // â€¦ but a cancelled market is not resolved by the council
     let market = t.client.get_market(&m.id);
     assert!(market.cancelled);
     assert!(!market.resolved);
 }
 
-// ── 73. Bonds are released when a market is cancelled mid-window ─────────────
+// â”€â”€ 73. Bonds are released when a market is cancelled mid-window â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_finalize_releases_bond_on_cancelled_market() {
@@ -1841,7 +1841,7 @@ fn test_finalize_releases_bond_on_cancelled_market() {
     assert!(!market.resolved);
 }
 
-// ── 74. Bond settlement arithmetic: escrow always nets to zero (submitter wins)
+// â”€â”€ 74. Bond settlement arithmetic: escrow always nets to zero (submitter wins)
 
 #[test]
 fn test_bond_arithmetic_submitter_wins_nets_to_zero() {
@@ -1869,7 +1869,7 @@ fn test_bond_arithmetic_submitter_wins_nets_to_zero() {
     );
 }
 
-// ── 75. Bond settlement arithmetic: escrow always nets to zero (disputer wins)
+// â”€â”€ 75. Bond settlement arithmetic: escrow always nets to zero (disputer wins)
 
 #[test]
 fn test_bond_arithmetic_disputer_wins_nets_to_zero() {
@@ -1896,7 +1896,7 @@ fn test_bond_arithmetic_disputer_wins_nets_to_zero() {
     );
 }
 
-// ── 76. Bond settlement: boundary case with minimal bonds
+// â”€â”€ 76. Bond settlement: boundary case with minimal bonds
 
 #[test]
 fn test_bond_arithmetic_minimal_bonds() {
@@ -1922,7 +1922,7 @@ fn test_bond_arithmetic_minimal_bonds() {
     );
 }
 
-// ── 77. Bond settlement: boundary case with large bonds
+// â”€â”€ 77. Bond settlement: boundary case with large bonds
 
 #[test]
 fn test_bond_arithmetic_large_bonds() {
@@ -1948,7 +1948,7 @@ fn test_bond_arithmetic_large_bonds() {
     );
 }
 
-// ── 78. Bond settlement: bonds differing by one stroops
+// â”€â”€ 78. Bond settlement: bonds differing by one stroops
 
 #[test]
 fn test_bond_arithmetic_unit_difference() {
@@ -1975,7 +1975,7 @@ fn test_bond_arithmetic_unit_difference() {
     );
 }
 
-// ── 79. Council fee calculation is consistent and documented
+// â”€â”€ 79. Council fee calculation is consistent and documented
 
 #[test]
 fn test_council_fee_calculation_is_10_percent() {
@@ -1995,7 +1995,7 @@ fn test_council_fee_calculation_is_10_percent() {
     assert_eq!(fees, 100_0000000);
 }
 
-// ── 80. Concurrent operations: submission and challenge in same ledger
+// â”€â”€ 80. Concurrent operations: submission and challenge in same ledger
 
 #[test]
 fn test_concurrent_submission_and_challenge_same_ledger() {
@@ -2017,7 +2017,7 @@ fn test_concurrent_submission_and_challenge_same_ledger() {
     assert_eq!(t.xlm.balance(&submitter), SUB_BOND + DIS_BOND / 2);
 }
 
-// ── 81. Concurrent operations: submission then immediate challenge
+// â”€â”€ 81. Concurrent operations: submission then immediate challenge
 
 #[test]
 fn test_concurrent_submission_then_immediate_challenge() {
@@ -2034,7 +2034,7 @@ fn test_concurrent_submission_then_immediate_challenge() {
     assert_eq!(submission.state, OracleState::Escalated);
 }
 
-// ── 82. Concurrent operations: market cancellation during submission window
+// â”€â”€ 82. Concurrent operations: market cancellation during submission window
 
 #[test]
 fn test_market_cancellation_during_submission_window() {
@@ -2055,7 +2055,7 @@ fn test_market_cancellation_during_submission_window() {
     assert_eq!(t.xlm.balance(&submitter), SUB_BOND);
 }
 
-// ── 83. Concurrent operations: market resolution during escalation
+// â”€â”€ 83. Concurrent operations: market resolution during escalation
 
 #[test]
 fn test_market_force_resolution_during_escalation() {
@@ -2220,7 +2220,7 @@ fn council_ruling(t: &TestSetup, caller: &Address, market_id: u64, outcome: bool
     t.client.resolve_challenge(caller, &market_id, &outcome);
 }
 
-// ── Pause, paged bettors, version and migration (#786, #788, #790, #791) ──────
+// â”€â”€ Pause, paged bettors, version and migration (#786, #788, #790, #791) â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_pause_blocks_bets_and_market_creation() {
@@ -2295,7 +2295,7 @@ fn test_migrate_is_admin_only_and_idempotent() {
     assert_eq!(t.client.schema_version(), 1);
 }
 
-// ── Market bounds, admin rotation (#789, #792, #793) ─────────────────────────
+// â”€â”€ Market bounds, admin rotation (#789, #792, #793) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 #[should_panic(expected = "Error(Contract, #28)")] // InvalidQuestion
@@ -2406,7 +2406,7 @@ fn test_category_registry_non_admin_rejected() {
     t.client.remove_category(&rando, &Category::Crypto);
 }
 
-// ── Referral cache refresh, uninitialized reads, rate window (#772, #779, #780) ──
+// â”€â”€ Referral cache refresh, uninitialized reads, rate window (#772, #779, #780) â”€â”€
 
 fn cached_has_referrer(t: &TestSetup, user: &Address) -> Option<bool> {
     t.env.as_contract(&t.market_id, || {
@@ -2507,7 +2507,7 @@ fn test_rate_limiter_window_ahead_of_now_does_not_trap() {
     });
     assert_eq!(window, (future_ws, 1));
 }
-// ── #805: bets reach the leaderboard exactly once ─────────────────────────────
+// â”€â”€ #805: bets reach the leaderboard exactly once â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // `place_bet` deliberately does not call `record_bet` (a no-op kept for ABI
 // compatibility): a bet is counted when it settles, by the single `reward` call
 // made from `claim`. These tests pin that contract boundary.
@@ -2631,7 +2631,7 @@ fn test_leaderboard_record_bet_from_market_does_not_double_count() {
     assert_eq!(bet_stats(&t, &alice), [1, 1, 0]);
 }
 
-// ── #804: a capped referrer's fee stays with the platform ─────────────────────
+// â”€â”€ #804: a capped referrer's fee stays with the platform â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_capped_referral_fee_accrues_to_platform() {
@@ -2667,7 +2667,7 @@ fn test_capped_referral_fee_accrues_to_platform() {
     assert_eq!(t.xlm.balance(&t.referral_id), 0);
 }
 
-// ── #1157: category removal guarded by open-market usage ─────────────────────
+// â”€â”€ #1157: category removal guarded by open-market usage â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_remove_category_blocked_while_open_markets_use_it() {
@@ -2712,7 +2712,7 @@ fn test_remove_category_allows_unused_category() {
     assert!(!t.client.is_category_allowed(&Category::Entertainment));
 }
 
-// ── #1158: resolver activity timestamps ──────────────────────────────────────
+// â”€â”€ #1158: resolver activity timestamps â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[test]
 fn test_resolver_last_active_updates_on_resolve_and_submit() {
@@ -2739,7 +2739,7 @@ fn test_resolver_last_active_updates_on_resolve_and_submit() {
     assert_eq!(t.client.get_resolver_last_active(&submitter), Some(submit_now));
 }
 
-// ── #1160: council quorum before resolve_challenge ────────────────────────────
+// â”€â”€ #1160: council quorum before resolve_challenge â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 fn escalate_for_quorum(t: &TestSetup) -> u64 {
     let id = create_test_market(t);
@@ -2829,7 +2829,7 @@ fn test_set_council_quorum_rejects_non_admin_and_zero() {
     );
 }
 
-// ── #1154: reentrancy-style guard around claim payout ───────────────────────
+// â”€â”€ #1154: reentrancy-style guard around claim payout â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 //
 // claim must persist entry.claimed BEFORE any external call (token transfer,
 // leaderboard cross-call). This test drives the claim path twice inside the
@@ -2871,7 +2871,7 @@ fn test_nested_claim_during_payout_fails_and_pays_once() {
     assert!(t.client.try_claim(&alice, &id).is_err());
 }
 
-// ── #1155: entrypoint CPU / memory budget baselines ──────────────────────────
+// â”€â”€ #1155: entrypoint CPU / memory budget baselines â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 //
 // Fee sponsorship pays for every user transaction, so each public entrypoint
 // carries a regression ceiling. The ceilings are intentionally generous: the
@@ -2945,7 +2945,55 @@ fn test_public_entrypoint_cpu_and_memory_budgets_under_realistic_state() {
     });
 }
 
-// ── #799: named constants keep their original values ─────────────────────────
+// â”€â”€ #799: named constants keep their original values â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+// ── #1134: get_markets_by_status pages stay inside the default budget ──────
+//
+// Creates 500 markets (stepping past the creation rate window) and shows that
+// both a matching page and a sparse/non-matching status walk only a bounded
+// scan window under the default CPU/memory budget.
+
+#[test]
+fn test_markets_by_status_page_is_bounded_under_default_budget() {
+    let t = setup();
+    // 500 markets, 10 per rate window (MAX_MARKETS_PER_HOUR).
+    for i in 0..500u32 {
+        if i > 0 && i % 10 == 0 {
+            advance_time(&t.env, RATE_WINDOW_SECS + 1);
+        }
+        t.client.create_market(
+            &t.admin,
+            &String::from_str(&t.env, "Budget bound market"),
+            &String::from_str(&t.env, ""),
+            &Category::Other,
+            &MAX_MARKET_DURATION,
+        );
+    }
+    assert_eq!(t.client.get_market_count(), 500);
+
+    // Matching page: 50 open markets, ids ordered and contiguous from start.
+    entrypoint_budget(&t.env, "get_open_markets", || {
+        let page = t.client.get_open_markets(&1u64, &50u32);
+        assert_eq!(page.len(), 50);
+        assert_eq!(page.get(0).unwrap().id, 1);
+        assert_eq!(page.get(49).unwrap().id, 50);
+    });
+
+    // Sparse status: no cancelled markets exist, so a naive walk would scan all
+    // 500 ids. The scan cap keeps this inside the default budget.
+    entrypoint_budget(&t.env, "get_cancelled_markets", || {
+        let page = t.client.get_cancelled_markets(&1u64, &50u32);
+        assert_eq!(page.len(), 0);
+    });
+
+    // Deterministic page boundary: next open page continues at id 51.
+    entrypoint_budget(&t.env, "get_open_markets_page2", || {
+        let page = t.client.get_open_markets(&51u64, &50u32);
+        assert_eq!(page.len(), 50);
+        assert_eq!(page.get(0).unwrap().id, 51);
+    });
+}
+
 
 #[test]
 fn named_constants_match_previous_literals() {

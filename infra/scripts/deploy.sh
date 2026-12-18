@@ -32,6 +32,8 @@ readonly INFRA_DIR="$(dirname -- "$SCRIPT_DIR")"
 readonly REPO_ROOT="$(dirname -- "$INFRA_DIR")"
 readonly COMPOSE_FILE="${COMPOSE_FILE:-$INFRA_DIR/docker-compose.production.yml}"
 readonly DEFAULT_ENV_FILE="$INFRA_DIR/.env"
+# Snapshot of image tags taken before each deploy; --rollback restores it.
+readonly IMAGE_TAG_STATE="$INFRA_DIR/.deploy-image-tags.previous"
 
 ENV_FILE="$DEFAULT_ENV_FILE"
 SERVICES=()
@@ -40,9 +42,36 @@ SKIP_SMOKE="no"
 SMOKE_URL="${SMOKE_URL:-}"
 SMOKE_ARGS=""
 BUILD_FLAG=()
+ROLLBACK="no"
+RECORD_ONLY="no"
+RECORD_ONLY="no"
 
 log() { printf '[deploy] %s\n' "$*" >&2; }
 die() { printf '[deploy] error: %s\n' "$*" >&2; exit 1; }
+
+snapshot_image_tags() {
+  {
+    printf '# recorded %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    printf 'API_IMAGE_TAG=%s\n' "${API_IMAGE_TAG:-local}"
+    printf 'INDEXER_IMAGE_TAG=%s\n' "${INDEXER_IMAGE_TAG:-local}"
+    printf 'ORACLE_IMAGE_TAG=%s\n' "${ORACLE_IMAGE_TAG:-local}"
+    printf 'PROXY_IMAGE_TAG=%s\n' "${PROXY_IMAGE_TAG:-local}"
+    printf 'IMAGE_REGISTRY=%s\n' "${IMAGE_REGISTRY:-}"
+  } >"$IMAGE_TAG_STATE"
+  log "recorded image tags to $IMAGE_TAG_STATE"
+}
+
+rollback_image_tags() {
+  [[ -f "$IMAGE_TAG_STATE" ]] || die "no rollback snapshot at $IMAGE_TAG_STATE"
+  set -a; source "$IMAGE_TAG_STATE"; set +a
+  log "restored image tags from $IMAGE_TAG_STATE"
+  if [[ "${#SERVICES[@]}" -eq 0 ]]; then
+    "${COMPOSE[@]}" up -d "${BUILD_FLAG[@]}"
+  else
+    "${COMPOSE[@]}" up -d "${BUILD_FLAG[@]}" "${SERVICES[@]}"
+  fi
+  log "rollback complete (DB migrations were not reverted)"
+}
 
 usage() {
   cat <<'USAGE'
@@ -83,6 +112,8 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --skip-migrate) SKIP_MIGRATE="yes"; shift ;;
     --skip-smoke) SKIP_SMOKE="yes"; shift ;;
+    --rollback)     ROLLBACK="yes"; shift ;;
+    --record-only)  RECORD_ONLY="yes"; shift ;;
     --smoke-url) SMOKE_URL="$2"; shift 2 ;;
     --smoke-args) SMOKE_ARGS="$2"; shift 2 ;;
     --no-build)     BUILD_FLAG=(--no-build); shift ;;
@@ -111,6 +142,20 @@ fi
 # file; running from infra/ keeps `../db/migrations` and `./scripts/*` correct
 # regardless of where deploy.sh is invoked from.
 cd -- "$INFRA_DIR"
+
+# ── Rollback / record-only modes (#973) ─────────────────────────────────────
+if [[ "$ROLLBACK" == "yes" && "$RECORD_ONLY" == "yes" ]]; then
+  die "--rollback and --record-only are mutually exclusive"
+fi
+if [[ "$RECORD_ONLY" == "yes" ]]; then
+  snapshot_image_tags
+  exit 0
+fi
+if [[ "$ROLLBACK" == "yes" ]]; then
+  rollback_image_tags
+  exit 0
+fi
+snapshot_image_tags
 
 # ── 1. Data plane ────────────────────────────────────────────────────────────
 # Start postgres, redis and the log collector first. `--wait` blocks until the

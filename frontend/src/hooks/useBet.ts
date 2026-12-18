@@ -151,6 +151,10 @@ export function useBet(): UseBetResult {
           setResult(txResult);
           invalidateAfterBet(marketId, publicKey);
           clearPendingBet();
+        } else if (txResult.status === "pending") {
+          setStage("submitting");
+          setError(txResult.error || "Transaction confirmation is pending");
+          setResult(txResult);
         } else {
           setStage("failed");
           setError(txResult.error || "Transaction failed");

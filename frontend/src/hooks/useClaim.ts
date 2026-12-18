@@ -65,6 +65,10 @@ export function useClaim(): UseClaimResult {
           setStage("confirmed");
           setResult(txResult);
           invalidateAfterClaim(marketId, publicKey);
+        } else if (txResult.status === "pending") {
+          setStage("submitting");
+          setError(txResult.error || "Transaction confirmation is pending");
+          setResult(txResult);
         } else {
           setStage("failed");
           setError(txResult.error || "Claim failed");

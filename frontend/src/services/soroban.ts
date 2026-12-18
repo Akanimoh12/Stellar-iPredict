@@ -108,8 +108,9 @@ function getNetworkPassphrase(): string {
 
 // ── Transaction polling ───────────────────────────────────────────────────────
 
-const POLL_INTERVAL_MS = 2000;
-const MAX_POLL_ATTEMPTS = 45; // 90 seconds total
+const INITIAL_POLL_INTERVAL_MS = 1_000;
+const MAX_POLL_INTERVAL_MS = 8_000;
+const MAX_POLL_ATTEMPTS = 45;
 
 /**
  * Poll the Soroban RPC getTransaction endpoint until the tx is confirmed
@@ -129,14 +130,19 @@ async function pollTransaction(
       return response;
     }
 
-    // NOT_FOUND — still pending, wait and retry
-    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+    if (i < MAX_POLL_ATTEMPTS - 1) {
+      const delay = Math.min(
+        INITIAL_POLL_INTERVAL_MS * (2 ** i),
+        MAX_POLL_INTERVAL_MS
+      );
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
   }
 
   throw createAppError(
     AppErrorType.TIMEOUT,
     "Transaction confirmation timed out",
-    `Hash: ${hash} — polled ${MAX_POLL_ATTEMPTS} times`
+    `Hash: ${hash} — transaction may still confirm; check the explorer before retrying`
   );
 }
 
@@ -215,7 +221,7 @@ export async function buildAndSendTx(
       networkPassphrase: getNetworkPassphrase(),
     })
       .addOperation(operation)
-      .setTimeout(300)
+      .setTimeout(900)
       .build();
 
     // 4. Simulate + prepare — adds the exact resource fee on top of the
@@ -302,8 +308,21 @@ export async function buildAndSendTx(
       });
     }
 
-    // 8. Poll for confirmation
-    return await resumeTransaction(sendResponse.hash);
+    // 8. Poll for confirmation. A timeout does not mean the transaction failed:
+    // it may still confirm after this bounded polling window.
+    try {
+      return await resumeTransaction(sendResponse.hash);
+    } catch (err) {
+      if (isAppError(err) && err.type === AppErrorType.TIMEOUT) {
+        return {
+          success: false,
+          status: "pending",
+          hash: sendResponse.hash,
+          error: `${err.message}. It may still confirm—check the transaction before retrying.`,
+        };
+      }
+      throw err;
+    }
   } catch (err) {
     log.error("buildAndSendTx unexpected error", { method, err });
     throw classifyError(err);

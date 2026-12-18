@@ -92,6 +92,7 @@ export type MarketSort = "newest" | "volume" | "ending_soon" | "bettors";
 
 export interface TransactionResult {
   success: boolean;
+  status?: "pending";
   hash?: string;
   error?: string;
 }

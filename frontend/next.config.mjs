@@ -14,10 +14,16 @@ const nextConfig = {
   reactStrictMode: true,
   images: {
     remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "**",
-      },
+      { protocol: "https", hostname: "ipredict-stellar.vercel.app" },
+      { protocol: "https", hostname: "images.unsplash.com" },
+      { protocol: "https", hostname: "coin-images.coingecko.com" },
+      { protocol: "https", hostname: "assets.coingecko.com" },
+      { protocol: "https", hostname: "cryptologos.cc" },
+      { protocol: "https", hostname: "s2.coinmarketcap.com" },
+      { protocol: "https", hostname: "i.ibb.co" },
+      { protocol: "https", hostname: "raw.githubusercontent.com" },
+      { protocol: "https", hostname: "avatars.githubusercontent.com" },
+      { protocol: "https", hostname: "www.drips.network" },
     ],
   },
   webpack: (config, { isServer }) => {

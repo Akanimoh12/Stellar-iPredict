@@ -36,13 +36,12 @@ import {
 
 const mockStats: PlayerStats = {
   address: "GTEST123...",
-  totalWins: 5,
-  totalLosses: 3,
+  displayName: "alice.stellar",
+  points: 850,
   totalBets: 8,
-  netProfit: 125.5,
-  winRate: 0.625,
-  leaderboardRank: 15,
-  leaderboardPoints: 850,
+  wonBets: 5,
+  lostBets: 3,
+  winRate: 62.5,
 };
 
 const mockReferralInfo: ReferralInfo = {
@@ -199,8 +198,7 @@ describe("useProfile", () => {
   it("should handle zero values correctly", async () => {
     vi.mocked(getStats).mockResolvedValue({
       ...mockStats,
-      leaderboardPoints: 0,
-      leaderboardRank: 0,
+      points: 0,
     });
     vi.mocked(getBalance).mockResolvedValue(0);
     vi.mocked(getReferralCount).mockResolvedValue(0);
@@ -249,7 +247,7 @@ describe("useProfile", () => {
   it("should handle changing from no publicKey to connected", async () => {
     const { result, rerender } = renderHook(
       ({ publicKey }) => useProfile(publicKey),
-      { initialProps: { publicKey: undefined } }
+      { initialProps: { publicKey: undefined as string | undefined } }
     );
 
     await waitFor(() => {
@@ -267,7 +265,7 @@ describe("useProfile", () => {
   it("should handle changing from connected to no publicKey", async () => {
     const { result, rerender } = renderHook(
       ({ publicKey }) => useProfile(publicKey),
-      { initialProps: { publicKey: "GTEST123..." } }
+      { initialProps: { publicKey: "GTEST123..." as string | undefined } }
     );
 
     await waitFor(() => {

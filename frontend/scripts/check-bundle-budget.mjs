@@ -1,7 +1,9 @@
-import { readFileSync, statSync, existsSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { gzipSync } from "node:zlib";
 
 const nextDir = resolve(".next");
+// Gzipped first-load JS, the same measure as the "First Load JS" column of `next build`.
 const budgetBytes = 350 * 1024;
 const routeLimits = [
   { manifestKey: "/page", label: "/" },
@@ -34,13 +36,13 @@ for (const route of routeLimits) {
   let size = 0;
   for (const file of files) {
     const outputPath = resolve(nextDir, file.replace(/^\.?\/*/, ""));
-    if (existsSync(outputPath)) size += statSync(outputPath).size;
+    if (existsSync(outputPath)) size += gzipSync(readFileSync(outputPath)).length;
   }
 
   const sizeKb = (size / 1024).toFixed(1);
-  console.log(`${route.label}: ${sizeKb} KB`);
+  console.log(`${route.label}: ${sizeKb} KB (gzip)`);
   if (size > budgetBytes) {
-    failures.push(`${route.label} exceeds ${budgetBytes / 1024} KB (${sizeKb} KB)`);
+    failures.push(`${route.label} exceeds ${budgetBytes / 1024} KB (${sizeKb} KB gzip)`);
   }
 }
 

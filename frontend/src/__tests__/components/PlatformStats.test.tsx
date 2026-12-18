@@ -2,13 +2,22 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
+const {
+  getAccumulatedFees,
+  getMarkets,
+  withdrawFees,
+  addResolver,
+  removeResolver,
+  addFeeRecipient,
+} = vi.hoisted(() => ({
+  getAccumulatedFees: vi.fn(),
+  getMarkets: vi.fn(),
+  withdrawFees: vi.fn(),
+  addResolver: vi.fn(),
+  removeResolver: vi.fn(),
+  addFeeRecipient: vi.fn(),
+}));
 const signTransaction = vi.fn();
-const withdrawFees = vi.fn();
-const addResolver = vi.fn();
-const removeResolver = vi.fn();
-const addFeeRecipient = vi.fn();
-const getAccumulatedFees = vi.fn();
-const getMarkets = vi.fn();
 
 let walletState = {
   publicKey: "GADMIN" as string | null,
@@ -66,9 +75,11 @@ describe("PlatformStats", () => {
   it("summarizes market and fee data", async () => {
     render(<PlatformStats />);
 
-    expect(await screen.findByText("Platform Stats")).toBeInTheDocument();
-    expect(screen.getAllByText("12.5000 XLM")).toHaveLength(2);
-    expect(screen.getByText("25.00 XLM")).toBeInTheDocument();
+    // The heading also shows while loading, so wait for the loaded values.
+    expect(await screen.findAllByText("12.5000 XLM")).toHaveLength(2);
+    expect(screen.getByText("Platform Stats")).toBeInTheDocument();
+    // Volume covers every market, resolved and cancelled included: 15 + 15 + 10.
+    expect(screen.getByText("40.00 XLM")).toBeInTheDocument();
     expect(screen.getByText("Resolver Management")).toBeInTheDocument();
     expect(screen.getByText("Fee Recipients")).toBeInTheDocument();
   });

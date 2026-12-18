@@ -2,11 +2,19 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const buildShareText = vi.fn();
-const buildTwitterShareUrl = vi.fn();
-const buildTelegramShareUrl = vi.fn();
-const buildWhatsAppShareUrl = vi.fn();
-const getMarketUrl = vi.fn();
+const {
+  buildShareText,
+  buildTwitterShareUrl,
+  buildTelegramShareUrl,
+  buildWhatsAppShareUrl,
+  getMarketUrl,
+} = vi.hoisted(() => ({
+  buildShareText: vi.fn(),
+  buildTwitterShareUrl: vi.fn(),
+  buildTelegramShareUrl: vi.fn(),
+  buildWhatsAppShareUrl: vi.fn(),
+  getMarketUrl: vi.fn(),
+}));
 const writeText = vi.fn().mockResolvedValue(undefined);
 const onClose = vi.fn();
 

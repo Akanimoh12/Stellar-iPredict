@@ -2,10 +2,15 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 
+const {
+  registerReferral,
+  resolveAddressByName,
+} = vi.hoisted(() => ({
+  registerReferral: vi.fn(),
+  resolveAddressByName: vi.fn(),
+}));
 const signTransaction = vi.fn();
 const refetch = vi.fn();
-const registerReferral = vi.fn();
-const resolveAddressByName = vi.fn();
 const writeText = vi.fn().mockResolvedValue(undefined);
 
 let walletState = {

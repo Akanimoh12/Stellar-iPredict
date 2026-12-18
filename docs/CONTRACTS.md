@@ -97,6 +97,34 @@ YES and NO reversed. These markets must be cancelled rather than resolved.
 
 *If bettor has no referrer, full 2% goes to platform.*
 
+## Indexer notes
+
+### `bet_increased` event (#1131)
+
+When a bettor tops up an existing same-side position, `place_bet` emits
+`BetIncreasedEvent` with topics `["mkt", "bet_increased"]` and payload fields:
+
+| Field | Meaning |
+|-------|---------|
+| `market_id` | Market being topped up |
+| `bettor` | Address adding to the position |
+| `delta` | Gross amount of this top-up bet |
+| `new_total` | Bettor's cumulative gross on this market after the top-up |
+
+First-time bets do **not** emit this event (no prior position to increase).
+An existing bet on the opposite side is rejected with `OppositeSideBet` and
+emits nothing.
+
+### Claim error codes
+
+| Code | Variant | When |
+|------|---------|------|
+| `#37` | `PendingFinalization` | `claim` / `claim_for` called while an oracle submission is still open (challenge window or council ruling pending) (#1132) |
+| `#38` | `InvalidImageUrl` | `create_market` `image_url` is non-empty, not `https://`, or exceeds `MAX_IMAGE_URL_LEN` (512) bytes (#1135) |
+
+`image_url` may be empty. When non-empty it must start with `https://` and be
+at most 512 bytes.
+
 ## Smart contract functions
 
 ### Prediction Market
@@ -109,6 +137,8 @@ YES and NO reversed. These markets must be cancelled rather than resolved.
 | `resolve_market(admin, market_id, outcome)` | Admin resolves with YES/NO outcome |
 | `cancel_market(admin, market_id)` | Cancel market, enable refunds |
 | `claim(user, market_id)` | Claim payout + points + tokens |
+| `claim_for(sponsor, user, market_id)` | Sponsored claim (sponsor pays fee, user receives rewards) |
+| `get_claimable(market_id, bettor)` | Exact XLM `claim` would transfer right now; cancelled markets report refundable gross (#1133) |
 | `withdraw_fees(admin)` | Admin withdraws accumulated platform fees |
 | `get_market(market_id)` | Read market data |
 | `get_bet(market_id, user)` | Read user's bet on market |

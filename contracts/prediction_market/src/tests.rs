@@ -2963,3 +2963,209 @@ fn named_constants_match_previous_literals() {
         assert_eq!(bond * SUBMITTER_WIN_SHARE_BPS / BPS_DENOM, bond / 2);
     }
 }
+
+// -- #1131: bet_increased event on same-side top-up --------------------------
+
+#[test]
+fn test_bet_increased_event_on_second_same_side_bet() {
+    let t = setup();
+    let id = create_test_market(&t);
+    let user = funded_user(&t, 500_0000000);
+
+    t.client.place_bet(&user, &id, &true, &100_0000000_i128);
+
+    t.client.place_bet(&user, &id, &true, &50_0000000_i128);
+    assert_market_events(&t, vec![&t.env, ev(&t, &BetIncreasedEvent {
+        market_id: id,
+        bettor: user.clone(),
+        delta: 50_0000000,
+        new_total: 150_0000000,
+    })]);
+}
+
+#[test]
+fn test_first_bet_does_not_emit_bet_increased() {
+    let t = setup();
+    let id = create_test_market(&t);
+    let user = funded_user(&t, 500_0000000);
+
+    t.client.place_bet(&user, &id, &true, &100_0000000_i128);
+    // First bet: only the bettor-index / market writes � no bet_increased.
+    assert_market_events(&t, Vec::new(&t.env));
+}
+
+// -- #1132: typed error when claim runs before finalization ------------------
+
+#[test]
+#[should_panic(expected = "Error(Contract, #37)")]
+fn test_reject_claim_during_open_challenge_window() {
+    let t = setup();
+    let m = expired_market_with_bets(&t);
+    let submitter = funded_user(&t, SUB_BOND);
+    t.client.submit_outcome(&submitter, &m.id, &true, &SUB_BOND);
+    // Challenge window is open; claim must fail with PendingFinalization.
+    t.client.claim(&m.yes_bettor, &m.id);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #37)")]
+fn test_reject_claim_for_during_open_challenge_window() {
+    let t = setup();
+    let m = expired_market_with_bets(&t);
+    let submitter = funded_user(&t, SUB_BOND);
+    t.client.submit_outcome(&submitter, &m.id, &true, &SUB_BOND);
+    let sponsor = funded_user(&t, 1_0000000);
+    t.client.claim_for(&sponsor, &m.yes_bettor, &m.id);
+}
+
+#[test]
+fn test_reject_claim_pending_finalization_error_code() {
+    // Documented error code for #1132.
+    assert_eq!(MarketError::PendingFinalization as u32, 37);
+}
+
+// -- #1133: get_claimable view -----------------------------------------------
+
+#[test]
+fn test_get_claimable_winner_matches_claim_amount() {
+    let t = setup();
+    let id = create_test_market(&t);
+    let alice = Address::generate(&t.env);
+    let bob = Address::generate(&t.env);
+    fund_user(&t, &alice, 200_0000000);
+    fund_user(&t, &bob, 200_0000000);
+    t.client.place_bet(&alice, &id, &true, &100_0000000_i128);
+    t.client.place_bet(&bob, &id, &false, &100_0000000_i128);
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+
+    let expected = t.client.get_claimable(&id, &alice);
+    assert_eq!(expected, 196_0000000);
+
+    let pre = t.xlm.balance(&alice);
+    t.client.claim(&alice, &id);
+    assert_eq!(t.xlm.balance(&alice) - pre, expected);
+}
+
+#[test]
+fn test_get_claimable_loser_returns_zero() {
+    let t = setup();
+    let id = create_test_market(&t);
+    let alice = Address::generate(&t.env);
+    let bob = Address::generate(&t.env);
+    fund_user(&t, &alice, 200_0000000);
+    fund_user(&t, &bob, 200_0000000);
+    t.client.place_bet(&alice, &id, &true, &100_0000000_i128);
+    t.client.place_bet(&bob, &id, &false, &100_0000000_i128);
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+
+    assert_eq!(t.client.get_claimable(&id, &bob), 0);
+}
+
+#[test]
+fn test_get_claimable_cancelled_returns_refundable_gross() {
+    let t = setup();
+    let id = create_test_market(&t);
+    let user = funded_user(&t, 200_0000000);
+    t.client.place_bet(&user, &id, &true, &100_0000000_i128);
+    t.client.cancel_market(&t.admin, &id);
+
+    // Refundable = gross (100 XLM), matching cancel_refund.
+    assert_eq!(t.client.get_claimable(&id, &user), 100_0000000);
+
+    let refunded = t.client.cancel_refund(&user, &id);
+    assert_eq!(refunded, 100_0000000);
+    // After refund gross is zeroed.
+    assert_eq!(t.client.get_claimable(&id, &user), 0);
+}
+
+#[test]
+fn test_get_claimable_unresolved_and_no_bet_return_zero() {
+    let t = setup();
+    let id = create_test_market(&t);
+    let user = funded_user(&t, 200_0000000);
+    t.client.place_bet(&user, &id, &true, &100_0000000_i128);
+    // Unresolved market: nothing claimable yet.
+    assert_eq!(t.client.get_claimable(&id, &user), 0);
+    // No bet at all.
+    let stranger = Address::generate(&t.env);
+    assert_eq!(t.client.get_claimable(&id, &stranger), 0);
+}
+
+// -- #1135: image_url validation ---------------------------------------------
+
+#[test]
+fn test_create_market_accepts_valid_https_image_url() {
+    let t = setup();
+    let id = t.client.create_market(
+        &t.admin,
+        &String::from_str(&t.env, "Valid image?"),
+        &String::from_str(&t.env, "https://example.com/img.png"),
+        &Category::Other,
+        &3600_u64,
+    );
+    assert_eq!(t.client.get_market(&id).image_url, String::from_str(&t.env, "https://example.com/img.png"));
+}
+
+#[test]
+fn test_create_market_accepts_empty_image_url() {
+    let t = setup();
+    let id = t.client.create_market(
+        &t.admin,
+        &String::from_str(&t.env, "Empty image?"),
+        &String::from_str(&t.env, ""),
+        &Category::Other,
+        &3600_u64,
+    );
+    assert_eq!(t.client.get_market(&id).image_url, String::from_str(&t.env, ""));
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #38)")]
+fn test_reject_create_market_non_https_image_url() {
+    let t = setup();
+    t.client.create_market(
+        &t.admin,
+        &String::from_str(&t.env, "Bad scheme?"),
+        &String::from_str(&t.env, "http://example.com/img.png"),
+        &Category::Other,
+        &3600_u64,
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #38)")]
+fn test_reject_create_market_image_url_over_length() {
+    let t = setup();
+    // 513 bytes > MAX_IMAGE_URL_LEN (512)
+    let mut raw = [b'a'; 513];
+    raw[..8].copy_from_slice(b"https://");
+    let long = String::from_bytes(&t.env, &raw);
+    assert_eq!(long.len(), 513);
+    t.client.create_market(
+        &t.admin,
+        &String::from_str(&t.env, "Too long?"),
+        &long,
+        &Category::Other,
+        &3600_u64,
+    );
+}
+
+#[test]
+fn test_image_url_at_max_length_accepted() {
+    let t = setup();
+    // Exactly 512 bytes is allowed.
+    let mut raw = [b'a'; 512];
+    raw[..8].copy_from_slice(b"https://");
+    let url = String::from_bytes(&t.env, &raw);
+    assert_eq!(url.len(), 512);
+    let id = t.client.create_market(
+        &t.admin,
+        &String::from_str(&t.env, "Max length?"),
+        &url,
+        &Category::Other,
+        &3600_u64,
+    );
+    assert_eq!(t.client.get_market(&id).image_url.len(), 512);
+}

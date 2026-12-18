@@ -258,99 +258,165 @@ fn test_invariant_interleaved_multi_market_operations() {
     verify_pool_accounting_invariants(&t);
 }
 
-/// Fees are withdrawn before the market is cancelled. Cancellation must not
-/// try to reclaim the same fees again, and every gross stake must still be
-/// refundable in full (#1003).
-#[test]
-fn test_invariant_fee_withdrawal_before_cancel_refund_sequence() {
-    let t = setup();
-    let market_id = create_test_market(&t);
+/// Place a bet whose fee bookkeeping predates per-market holding: the fee sits in
+/// the global AccumulatedFees and no MarketFees/BetFee entry exists.
+fn place_legacy_bet(t: &TestSetup, user: &Address, id: u64, is_yes: bool, amount: i128) {
+    t.client.place_bet(user, &id, &is_yes, &amount);
+    t.env.as_contract(&t.market_id, || {
+        let held: i128 = t.env.storage().persistent().get(&DataKey::MarketFees(id)).unwrap();
+        let acc: i128 = t.env.storage().instance().get(&DataKey::AccumulatedFees).unwrap();
+        t.env.storage().instance().set(&DataKey::AccumulatedFees, &(acc + held));
+        t.env.storage().persistent().remove(&DataKey::MarketFees(id));
+        t.env.storage().persistent().remove(&DataKey::BetFee(id, user.clone()));
+    });
+}
 
+fn refer(t: &TestSetup, user: &Address) -> Address {
+    let referrer = Address::generate(&t.env);
+    t.referral_client.register_referral(
+        user,
+        &String::from_str(&t.env, "Referred"),
+        &Some(referrer.clone()),
+    );
+    referrer
+}
+
+const STAKE: i128 = 100 * 10_000_000;
+
+/// An open market's fees are not withdrawable, so cancelling it can still refund
+/// every gross stake in full (#1003).
+#[test]
+fn test_invariant_open_market_fees_cannot_be_withdrawn_before_cancel() {
+    let t = setup();
+    let id = create_test_market(&t);
     let alice = Address::generate(&t.env);
     let bob = Address::generate(&t.env);
-    let treasury = Address::generate(&t.env);
+    fund_user(&t, &alice, STAKE);
+    fund_user(&t, &bob, STAKE);
+    t.client.place_bet(&alice, &id, &true, &STAKE);
+    t.client.place_bet(&bob, &id, &false, &STAKE);
 
-    let alice_bet = 60 * 10_000_000_i128;
-    let bob_bet = 40 * 10_000_000_i128;
-    fund_user(&t, &alice, alice_bet);
-    fund_user(&t, &bob, bob_bet);
+    assert_eq!(t.client.get_market_fees(&id), 2 * STAKE / 50);
+    assert_eq!(
+        t.client.try_withdraw_fees(&t.admin, &t.admin),
+        Err(Ok(MarketError::NoFeesToWithdraw))
+    );
 
-    t.client.place_bet(&alice, &market_id, &true, &alice_bet);
-    t.client.place_bet(&bob, &market_id, &false, &bob_bet);
+    t.client.cancel_market(&t.admin, &id);
     verify_pool_accounting_invariants(&t);
-
-    let acc_fees = t.client.get_accumulated_fees();
-    assert!(acc_fees > 0, "bets should have accumulated platform fees");
-    let withdrawn = t.client.withdraw_fees(&t.admin, &treasury);
-    assert_eq!(withdrawn, acc_fees);
-    assert_eq!(t.client.get_accumulated_fees(), 0);
-    assert_eq!(t.xlm.balance(&treasury), withdrawn);
+    assert_eq!(t.client.cancel_refund(&alice, &id), STAKE);
     verify_pool_accounting_invariants(&t);
-
-    // Cancelling after withdrawal must not re-credit or double-spend fees.
-    t.client.cancel_market(&t.admin, &market_id);
-    assert_eq!(t.client.get_accumulated_fees(), 0);
-    verify_pool_accounting_invariants(&t);
-
-    assert_eq!(t.client.cancel_refund(&alice, &market_id), alice_bet);
-    verify_pool_accounting_invariants(&t);
-    assert_eq!(t.client.cancel_refund(&bob, &market_id), bob_bet);
-    verify_pool_accounting_invariants(&t);
-
-    assert_eq!(t.xlm.balance(&treasury), withdrawn);
+    assert_eq!(t.client.cancel_refund(&bob, &id), STAKE);
     assert_eq!(t.xlm.balance(&t.market_id), 0);
 }
 
-/// Refunds and fee withdrawals interleaved across two cancelled markets stay
-/// solvent at every step: each refund returns that market's gross stake even
-/// after fees from both markets have already left the contract (#1003).
+/// Withdrawing, cancelling and refunding interleaved over three markets: only the
+/// resolved market's fees leave, and no refund touches another market's stakes (#1003).
 #[test]
 fn test_invariant_interleaved_fee_withdrawal_and_refunds() {
     let t = setup();
-    let m1 = create_test_market(&t);
-    let m2 = t.client.create_market(
-        &t.admin,
-        &String::from_str(&t.env, "Will SOL hit 300?"),
-        &String::from_str(&t.env, "https://example.com/sol.png"),
-        &Category::Crypto,
-        &7200_u64,
-    );
-
+    let (m1, m2, m3) = (create_test_market(&t), create_test_market(&t), create_test_market(&t));
     let alice = Address::generate(&t.env);
     let bob = Address::generate(&t.env);
     let treasury = Address::generate(&t.env);
+    fund_user(&t, &alice, STAKE * 3);
+    fund_user(&t, &bob, STAKE * 2);
+    t.client.place_bet(&alice, &m1, &true, &STAKE);
+    t.client.place_bet(&bob, &m1, &false, &STAKE);
+    t.client.place_bet(&alice, &m2, &true, &STAKE);
+    t.client.place_bet(&alice, &m3, &true, &STAKE);
+    t.client.place_bet(&bob, &m3, &false, &STAKE);
 
-    let stake = 50 * 10_000_000_i128;
-    fund_user(&t, &alice, stake * 2);
-    fund_user(&t, &bob, stake);
-
-    t.client.place_bet(&alice, &m1, &true, &stake);
-    t.client.place_bet(&bob, &m1, &false, &stake);
-    t.client.place_bet(&alice, &m2, &true, &stake);
-    verify_pool_accounting_invariants(&t);
-
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &m3, &true);
+    assert_eq!(t.client.get_market_fees(&m3), 0);
     let fees = t.client.withdraw_fees(&t.admin, &treasury);
-    assert!(fees > 0);
-    assert_eq!(t.xlm.balance(&treasury), fees);
+    assert_eq!(fees, 2 * STAKE / 50);
     verify_pool_accounting_invariants(&t);
 
-    // Cancel and partially refund m1 while m2 still holds an active stake.
     t.client.cancel_market(&t.admin, &m1);
-    assert_eq!(t.client.cancel_refund(&alice, &m1), stake);
-    verify_pool_accounting_invariants(&t);
-
-    // A second refund for the same bet must fail and must not move funds.
+    assert_eq!(t.client.cancel_refund(&alice, &m1), STAKE);
     assert!(t.client.try_cancel_refund(&alice, &m1).is_err());
     verify_pool_accounting_invariants(&t);
 
     t.client.cancel_market(&t.admin, &m2);
-    assert_eq!(t.client.cancel_refund(&alice, &m2), stake);
+    assert_eq!(t.client.cancel_refund(&alice, &m2), STAKE);
+    verify_pool_accounting_invariants(&t);
+    assert_eq!(t.client.cancel_refund(&bob, &m1), STAKE);
     verify_pool_accounting_invariants(&t);
 
-    assert_eq!(t.client.cancel_refund(&bob, &m1), stake);
-    verify_pool_accounting_invariants(&t);
-
-    assert_eq!(t.client.get_accumulated_fees(), 0);
+    t.client.claim(&alice, &m3);
+    t.client.claim(&bob, &m3);
     assert_eq!(t.xlm.balance(&treasury), fees);
     assert_eq!(t.xlm.balance(&t.market_id), 0);
+}
+
+/// The referral fee leaves at bet time, so a referred stake refunds less that 0.5%
+/// and never draws on another market.
+#[test]
+fn test_invariant_referred_bet_refund_excludes_paid_referral_fee() {
+    let t = setup();
+    let (m1, m2) = (create_test_market(&t), create_test_market(&t));
+    let alice = Address::generate(&t.env);
+    let bob = Address::generate(&t.env);
+    fund_user(&t, &alice, STAKE);
+    fund_user(&t, &bob, STAKE * 2);
+    let referrer = refer(&t, &alice);
+    t.client.place_bet(&alice, &m1, &true, &STAKE);
+    t.client.place_bet(&bob, &m1, &false, &STAKE);
+    t.client.place_bet(&bob, &m2, &true, &STAKE);
+
+    t.client.cancel_market(&t.admin, &m1);
+    verify_pool_accounting_invariants(&t);
+    let referral_fee = STAKE / 200;
+    assert_eq!(t.xlm.balance(&referrer), referral_fee);
+    assert_eq!(t.client.cancel_refund(&alice, &m1), STAKE - referral_fee);
+    assert_eq!(t.client.cancel_refund(&bob, &m1), STAKE);
+    verify_pool_accounting_invariants(&t);
+    // Exactly market 2's gross stake is left.
+    assert_eq!(t.xlm.balance(&t.market_id), STAKE);
+}
+
+/// Permissionless cancellation refunds from the market's own funds too, including a
+/// bettor who gained a referrer between two bets.
+#[test]
+fn test_invariant_cancel_unsubmitted_market_with_referred_bet() {
+    let t = setup();
+    let id = create_test_market(&t);
+    let alice = Address::generate(&t.env);
+    fund_user(&t, &alice, STAKE * 2);
+    t.client.place_bet(&alice, &id, &true, &STAKE);
+    refer(&t, &alice);
+    t.client.place_bet(&alice, &id, &true, &STAKE);
+
+    advance_time(&t.env, 3600 + 604_800 + 10);
+    t.client.cancel_unsubmitted_market(&id);
+    assert_eq!(t.client.get_market_fees(&id), 0);
+    verify_pool_accounting_invariants(&t);
+    assert_eq!(t.client.cancel_refund(&alice, &id), 2 * STAKE - STAKE / 200);
+    assert_eq!(t.xlm.balance(&t.market_id), 0);
+}
+
+/// Stakes placed before the upgrade refund net only, even if their fees were already
+/// withdrawn; a top-up after the upgrade adds its own held fee.
+#[test]
+fn test_invariant_pre_upgrade_bets_refund_net_after_withdrawal() {
+    let t = setup();
+    let (m1, m2) = (create_test_market(&t), create_test_market(&t));
+    let alice = Address::generate(&t.env);
+    let bob = Address::generate(&t.env);
+    fund_user(&t, &alice, STAKE * 2);
+    fund_user(&t, &bob, STAKE * 2);
+    place_legacy_bet(&t, &alice, m1, true, STAKE);
+    place_legacy_bet(&t, &bob, m1, false, STAKE);
+    place_legacy_bet(&t, &bob, m2, true, STAKE);
+    assert_eq!(t.client.withdraw_fees(&t.admin, &t.admin), 3 * STAKE / 50);
+
+    t.client.place_bet(&alice, &m1, &true, &STAKE);
+    t.client.cancel_market(&t.admin, &m1);
+    verify_pool_accounting_invariants(&t);
+    assert_eq!(t.client.cancel_refund(&alice, &m1), 2 * STAKE - STAKE / 50);
+    assert_eq!(t.client.cancel_refund(&bob, &m1), STAKE - STAKE / 50);
+    verify_pool_accounting_invariants(&t);
+    assert_eq!(t.xlm.balance(&t.market_id), t.client.get_market(&m2).total_yes);
 }

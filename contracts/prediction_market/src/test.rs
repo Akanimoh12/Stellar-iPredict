@@ -395,7 +395,7 @@ fn unchallenged_finalize_does_not_accumulate_fees() {
     let t = setup();
     submit(&t, t.market_id, true);
     advance(&t.env, CHALLENGE_WINDOW);
-    let fees_before = t.client.get_accumulated_fees();
+    let fees_before = t.client.get_accumulated_fees() + t.client.get_market_fees(&t.market_id);
     t.client.finalize_outcome(&t.market_id);
     assert_eq!(t.client.get_accumulated_fees(), fees_before);
 }

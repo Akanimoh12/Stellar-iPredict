@@ -103,12 +103,22 @@ pub(crate) fn setup() -> TestSetup {
 }
 
 
+/// What `cancel_refund` still owes a bettor: net stake plus held fee, 0 once refunded.
+fn refund_owed(t: &TestSetup, id: u64, bettor: &Address) -> i128 {
+    if t.client.get_bet_gross(&id, bettor) == 0 { return 0; }
+    let fee: i128 = t.env.as_contract(&t.market_id, || {
+        t.env.storage().persistent().get(&DataKey::BetFee(id, bettor.clone())).unwrap_or(0)
+    });
+    t.client.get_bet(&id, bettor).amount + fee
+}
+
 pub fn check_invariant(t: &TestSetup) {
     let contract_balance = t.xlm.balance(&t.market_id);
     let acc_fees = t.client.get_accumulated_fees();
     
     let mut outstanding_stakes: i128 = 0;
     let mut escrowed_bonds: i128 = 0;
+    let mut held_fees: i128 = 0;
     // Floor division in payouts leaves < 1 stroop per unclaimed winner in the contract
     let mut rounding_slack: i128 = 0;
 
@@ -131,7 +141,7 @@ pub fn check_invariant(t: &TestSetup) {
         if market.cancelled {
             if let Ok(Ok(bettors)) = t.client.try_get_market_bettors(&id) {
                 for bettor in bettors.into_iter() {
-                    outstanding_stakes += t.client.get_bet_gross(&id, &bettor);
+                    outstanding_stakes += refund_owed(t, id, &bettor);
                 }
             }
         } else if market.resolved {
@@ -152,14 +162,15 @@ pub fn check_invariant(t: &TestSetup) {
         } else {
             outstanding_stakes += market.total_yes + market.total_no;
         }
+        held_fees += t.client.get_market_fees(&id);
     }
     
-    let accounted = outstanding_stakes + escrowed_bonds + acc_fees;
+    let accounted = outstanding_stakes + escrowed_bonds + held_fees + acc_fees;
     let surplus = contract_balance - accounted;
     assert!(
         surplus >= 0 && surplus <= rounding_slack,
-        "Invariant violation! Balance: {}, Accounted: {} (Stakes: {}, Bonds: {}, Fees: {})",
-        contract_balance, accounted, outstanding_stakes, escrowed_bonds, acc_fees
+        "Invariant violation! Balance: {}, Accounted: {} (Stakes: {}, Bonds: {}, Held fees: {}, Fees: {})",
+        contract_balance, accounted, outstanding_stakes, escrowed_bonds, held_fees, acc_fees
     );
 }
 
@@ -167,7 +178,10 @@ pub fn check_invariant(t: &TestSetup) {
 impl Drop for TestSetup {
     fn drop(&mut self) {
         // Do not check invariant if we are already panicking (to avoid double panics)
-        check_invariant(self);
+        extern crate std;
+        if !std::thread::panicking() {
+            check_invariant(self);
+        }
     }
 }
 
@@ -286,7 +300,7 @@ fn test_fee_full_2_percent_no_referrer() {
     fund_user(&t, &user, 200_0000000);
 
     t.client.place_bet(&user, &id, &true, &100_0000000_i128);
-    assert_eq!(t.client.get_accumulated_fees(), 2_0000000);
+    assert_eq!(t.client.get_market_fees(&id), 2_0000000);
 }
 
 // ── 6. Fee split with referrer ────────────────────────────────────────────────
@@ -307,7 +321,7 @@ fn test_fee_split_with_referrer() {
 
     t.client.place_bet(&user, &id, &true, &100_0000000_i128);
 
-    assert_eq!(t.client.get_accumulated_fees(), 1_5000000);
+    assert_eq!(t.client.get_market_fees(&id), 1_5000000);
     assert_eq!(t.xlm.balance(&referrer), 5000000);
     assert_eq!(t.leaderboard_client.get_points(&referrer), 3);
 }
@@ -511,7 +525,7 @@ fn test_cancel_market_claim_style_refund() {
     t.client.cancel_market(&t.admin, &id);
     assert!(t.client.get_market(&id).cancelled);
 
-    // Fees should be zeroed from AccumulatedFees since market is cancelled
+    // Nothing is withdrawable or held by the market once it is cancelled
     // (fees are returned to bettors via cancel_refund)
     let acc_fees_after_cancel = t.client.get_accumulated_fees();
     assert_eq!(acc_fees_after_cancel, 0);
@@ -667,6 +681,13 @@ fn test_reject_claim_cancelled() {
     t.client.claim(&user, &id);
 }
 
+/// Fees become withdrawable only once their market resolves.
+fn resolve_with_both_sides(t: &TestSetup, id: u64) {
+    seed_both_sides(t, id);
+    advance_time(&t.env, 3601);
+    t.client.resolve_market(&t.admin, &id, &true);
+}
+
 // ── 26. Admin withdraw fees ──────────────────────────────────────────────────
 
 #[test]
@@ -676,6 +697,7 @@ fn test_withdraw_fees() {
     let user = Address::generate(&t.env);
     fund_user(&t, &user, 200_0000000);
     t.client.place_bet(&user, &id, &true, &100_0000000_i128);
+    resolve_with_both_sides(&t, id);
 
     let fees_before = t.client.get_accumulated_fees();
     assert!(fees_before > 0);
@@ -701,7 +723,9 @@ fn test_fee_recipient_withdraw() {
     let treasury = Address::generate(&t.env);
     t.client.add_fee_recipient(&t.admin, &recipient);
 
+    resolve_with_both_sides(&t, id);
     let fees = t.client.get_accumulated_fees();
+    assert!(fees > 0);
     let treasury_before = t.xlm.balance(&treasury);
     t.client.withdraw_fees(&recipient, &treasury);
     assert_eq!(t.xlm.balance(&treasury), treasury_before + fees);
@@ -1000,10 +1024,11 @@ fn test_cancel_fees_zeroed_correctly() {
     // Two bets accumulate fees
     t.client.place_bet(&alice, &id, &true, &100_0000000_i128); // 2 XLM fee
     t.client.place_bet(&bob, &id, &false, &100_0000000_i128); // 2 XLM fee
-    assert_eq!(t.client.get_accumulated_fees(), 4_0000000);
+    assert_eq!(t.client.get_market_fees(&id), 4_0000000);
 
     // Cancel zeroes out those fees
     t.client.cancel_market(&t.admin, &id);
+    assert_eq!(t.client.get_market_fees(&id), 0);
     assert_eq!(t.client.get_accumulated_fees(), 0);
 
     // Bettors get their gross back
@@ -1044,7 +1069,7 @@ fn test_e2e_full_inter_contract_flow() {
 
     // Alice bets YES 100 XLM — has referrer
     t.client.place_bet(&alice, &market_id, &true, &100_0000000_i128);
-    assert_eq!(t.client.get_accumulated_fees(), 1_5000000);
+    assert_eq!(t.client.get_market_fees(&market_id), 1_5000000);
     assert_eq!(t.xlm.balance(&referrer), 5000000);
     assert_eq!(t.leaderboard_client.get_points(&referrer), 3);
     // total_bets now = won+lost (0 before claim)
@@ -1054,7 +1079,7 @@ fn test_e2e_full_inter_contract_flow() {
 
     // Bob bets NO 200 XLM — no referrer
     t.client.place_bet(&bob, &market_id, &false, &200_0000000_i128);
-    assert_eq!(t.client.get_accumulated_fees(), 5_5000000);
+    assert_eq!(t.client.get_market_fees(&market_id), 5_5000000);
     // total_bets now = won+lost (0 before claim)
     assert_eq!(t.leaderboard_client.get_stats(&bob).total_bets, 0);
     assert_eq!(t.client.get_market(&market_id).total_no, 196_0000000);
@@ -1445,7 +1470,7 @@ fn test_unchallenged_finalize() {
     let submitted_at = t.env.ledger().timestamp();
     t.client.submit_outcome(&submitter, &m.id, &true, &SUB_BOND);
     let contract_after_submit = t.xlm.balance(&t.market_id);
-    let fees_before = t.client.get_accumulated_fees();
+    let fees_before = t.client.get_accumulated_fees() + t.client.get_market_fees(&m.id);
 
     advance_time(&t.env, CHALLENGE_WINDOW_SECS);
     let finalized_at = t.env.ledger().timestamp();
@@ -1598,7 +1623,7 @@ fn test_council_upholds_submission_bond_math() {
     t.client.challenge(&challenger, &m.id, &DIS_BOND);
 
     let contract_before = t.xlm.balance(&t.market_id);
-    let fees_before = t.client.get_accumulated_fees();
+    let fees_before = t.client.get_accumulated_fees() + t.client.get_market_fees(&m.id);
 
     // Doc: submitter gets bond back + half of the disputer bond.
     let expected_submitter_payout = SUB_BOND + DIS_BOND / 2;
@@ -1656,7 +1681,7 @@ fn test_council_sides_with_disputer_bond_math() {
     t.client.challenge(&challenger, &m.id, &DIS_BOND);
 
     let contract_before = t.xlm.balance(&t.market_id);
-    let fees_before = t.client.get_accumulated_fees();
+    let fees_before = t.client.get_accumulated_fees() + t.client.get_market_fees(&m.id);
 
     // Doc: disputer gets both bonds, less a 10% council fee on the loser's bond.
     let expected_council_fee = SUB_BOND / 10;
@@ -1853,7 +1878,7 @@ fn test_bond_arithmetic_submitter_wins_nets_to_zero() {
     t.client.submit_outcome(&submitter, &m.id, &true, &100_0000000);
     t.client.challenge(&challenger, &m.id, &250_0000000);
 
-    let fees_before = t.client.get_accumulated_fees();
+    let fees_before = t.client.get_accumulated_fees() + t.client.get_market_fees(&m.id);
     council_ruling(&t, &t.admin, m.id, true);
     let fees_after = t.client.get_accumulated_fees();
 
@@ -1881,7 +1906,7 @@ fn test_bond_arithmetic_disputer_wins_nets_to_zero() {
     t.client.submit_outcome(&submitter, &m.id, &false, &150_0000000);
     t.client.challenge(&challenger, &m.id, &300_0000000);
 
-    let fees_before = t.client.get_accumulated_fees();
+    let fees_before = t.client.get_accumulated_fees() + t.client.get_market_fees(&m.id);
     council_ruling(&t, &t.admin, m.id, true);
     let fees_after = t.client.get_accumulated_fees();
 
@@ -1908,7 +1933,7 @@ fn test_bond_arithmetic_minimal_bonds() {
     t.client.submit_outcome(&submitter, &m.id, &true, &100_0000000);
     t.client.challenge(&challenger, &m.id, &200_0000000);
 
-    let fees_before = t.client.get_accumulated_fees();
+    let fees_before = t.client.get_accumulated_fees() + t.client.get_market_fees(&m.id);
     council_ruling(&t, &t.admin, m.id, true);
     let fees_after = t.client.get_accumulated_fees();
 
@@ -1934,7 +1959,7 @@ fn test_bond_arithmetic_large_bonds() {
     t.client.submit_outcome(&submitter, &m.id, &false, &10_000_0000000);
     t.client.challenge(&challenger, &m.id, &25_000_0000000);
 
-    let fees_before = t.client.get_accumulated_fees();
+    let fees_before = t.client.get_accumulated_fees() + t.client.get_market_fees(&m.id);
     council_ruling(&t, &t.admin, m.id, false);
     let fees_after = t.client.get_accumulated_fees();
 
@@ -1961,7 +1986,7 @@ fn test_bond_arithmetic_unit_difference() {
     t.client.submit_outcome(&submitter, &m.id, &true, &100_0000000);
     t.client.challenge(&challenger, &m.id, &100_0000001);
 
-    let fees_before = t.client.get_accumulated_fees();
+    let fees_before = t.client.get_accumulated_fees() + t.client.get_market_fees(&m.id);
     council_ruling(&t, &t.admin, m.id, true);
     let fees_after = t.client.get_accumulated_fees();
 
@@ -1987,7 +2012,7 @@ fn test_council_fee_calculation_is_10_percent() {
     t.client.submit_outcome(&submitter, &m.id, &true, &1_000_0000000);
     t.client.challenge(&challenger, &m.id, &2_000_0000000);
 
-    let fees_before = t.client.get_accumulated_fees();
+    let fees_before = t.client.get_accumulated_fees() + t.client.get_market_fees(&m.id);
     council_ruling(&t, &t.admin, m.id, false);
 
     let fees = t.client.get_accumulated_fees() - fees_before;
@@ -2290,9 +2315,9 @@ fn test_migrate_is_admin_only_and_idempotent() {
     let t = setup();
     let rando = Address::generate(&t.env);
     assert!(t.client.try_migrate(&rando).is_err());
-    assert_eq!(t.client.migrate(&t.admin), 1);
-    assert_eq!(t.client.migrate(&t.admin), 1);
-    assert_eq!(t.client.schema_version(), 1);
+    assert_eq!(t.client.migrate(&t.admin), 2);
+    assert_eq!(t.client.migrate(&t.admin), 2);
+    assert_eq!(t.client.schema_version(), 2);
 }
 
 // ── Market bounds, admin rotation (#789, #792, #793) ─────────────────────────
@@ -2427,7 +2452,7 @@ fn test_referrer_registered_after_first_bet_earns_fees() {
 
     // First bet before registering: full 2% goes to the platform, `false` is cached.
     t.client.place_bet(&user, &id, &true, &100_0000000_i128);
-    assert_eq!(t.client.get_accumulated_fees(), 2_0000000);
+    assert_eq!(t.client.get_market_fees(&id), 2_0000000);
     assert_eq!(cached_has_referrer(&t, &user), Some(false));
 
     t.referral_client.register_referral(
@@ -2438,7 +2463,7 @@ fn test_referrer_registered_after_first_bet_earns_fees() {
 
     // The stale `false` is refreshed: the referrer now earns the 0.5% share.
     t.client.place_bet(&user, &id, &true, &100_0000000_i128);
-    assert_eq!(t.client.get_accumulated_fees(), 2_0000000 + 1_5000000);
+    assert_eq!(t.client.get_market_fees(&id), 2_0000000 + 1_5000000);
     assert_eq!(t.xlm.balance(&referrer), 5000000);
     assert_eq!(t.leaderboard_client.get_points(&referrer), 3);
     assert_eq!(cached_has_referrer(&t, &user), Some(true));
@@ -2457,7 +2482,7 @@ fn test_cached_no_referrer_still_routes_fee_to_platform() {
         .register_referral(&user, &String::from_str(&t.env, "Solo"), &None);
     t.client.place_bet(&user, &id, &true, &100_0000000_i128);
 
-    assert_eq!(t.client.get_accumulated_fees(), 4_0000000);
+    assert_eq!(t.client.get_market_fees(&id), 4_0000000);
     assert_eq!(t.xlm.balance(&t.referral_id), 0);
     assert_eq!(cached_has_referrer(&t, &user), Some(false));
     check_invariant(&t);

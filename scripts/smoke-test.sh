@@ -204,8 +204,8 @@ ALICE_GROSS=$(invoke --id "$MARKET_ID" \
   -- get_bet_gross --market_id "$MARKET_NUM" --user "$ALICE" 2>&1 | tr -d '"' | xargs)
 pass "Bet gross tracked: $ALICE_GROSS stroops (= 10 XLM)"
 
-FEES_AFTER_BET=$(invoke --id "$MARKET_ID" -- get_accumulated_fees 2>&1 | tr -d '"' | xargs)
-pass "AccumulatedFees after bet: $FEES_AFTER_BET stroops (= 0.15 XLM platform fee)"
+FEES_AFTER_BET=$(invoke --id "$MARKET_ID" -- get_market_fees --market_id "$MARKET_NUM" 2>&1 | tr -d '"' | xargs)
+pass "Held market fees after bet: $FEES_AFTER_BET stroops (= 0.15 XLM platform fee)"
 
 # ── 6. Place NO bet (Bob, 5 XLM) ──────────────────────────────────────────────
 step "6. Bob places NO bet (5 XLM)"

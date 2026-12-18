@@ -438,7 +438,7 @@ Bettors' stakes:
 | Market ends | Bettors |
 |---|---|
 | Resolved (any path) | Winners `claim` their share of the pool. If nobody backed the winning side, the pool goes to protocol fees. |
-| Cancelled | Each bettor calls `cancel_refund` for their full stake. There is no deadline. |
+| Cancelled | Each bettor calls `cancel_refund` for their stake, less any referral fee already paid out (see `docs/CONTRACTS.md`, Fee model). There is no deadline. |
 
 ## 7. Authorization
 

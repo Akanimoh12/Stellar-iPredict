@@ -122,7 +122,7 @@ export function useLeaderboard(
       // The contract only records points/won/lost on claim, so without (2) a
       // brand-new bettor would be invisible and their total-bet count would be 0.
       const [topPlayers, bettorPlayers] = await Promise.all([
-        getTopPlayers(50),
+        getTopPlayers(50, 0, { throwOnError: true }),
         buildFromMarketBettors(),
       ]);
 

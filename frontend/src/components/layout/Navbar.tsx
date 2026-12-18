@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { FiMenu } from "react-icons/fi";
 import WalletConnect from "@/components/wallet/WalletConnect";
 import MobileMenu from "./MobileMenu";
+import ThemeToggle from "@/components/ui/ThemeToggle";
 import { t } from "@/i18n";
 
 const NAV_LINKS = [
@@ -78,6 +79,7 @@ export default function Navbar() {
 
           {/* Right side */}
           <div className="flex items-center gap-3">
+            <ThemeToggle />
             <div className="hidden md:block">
               <WalletConnect />
             </div>

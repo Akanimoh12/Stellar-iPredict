@@ -19,6 +19,18 @@ const spaceGrotesk = Space_Grotesk({
   display: "swap",
 });
 
+const themeInitScript = `
+try {
+  const stored = localStorage.getItem("ipredict-theme");
+  const dark = stored === "dark" || (!stored && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.classList.toggle("dark", dark);
+} catch (error) {
+  document.documentElement.dataset.theme = "dark";
+  document.documentElement.classList.add("dark");
+}
+`;
+
 export const metadata: Metadata = {
   title: "iPredict — Prediction Market on Stellar",
   description:
@@ -50,7 +62,10 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0f0f14",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f8fafc" },
+    { media: "(prefers-color-scheme: dark)", color: "#0f0f14" },
+  ],
 };
 
 export default function RootLayout({
@@ -59,7 +74,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang={locale} className={`dark ${inter.variable} ${spaceGrotesk.variable}`}>
+    <html lang={locale} suppressHydrationWarning className={`${inter.variable} ${spaceGrotesk.variable}`}>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
       <body className="min-h-screen flex flex-col bg-surface text-slate-100 antialiased">
         <Providers>
           <Navbar />

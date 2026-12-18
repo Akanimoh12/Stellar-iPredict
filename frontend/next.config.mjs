@@ -1,6 +1,7 @@
 import { createRequire } from "module";
 import { assertNoPublicSecrets } from "./src/config/public-env-guard.mjs";
 const require = createRequire(import.meta.url);
+const allowedImageHosts = require("./src/config/imageHosts.json");
 const withBundleAnalyzer = require("@next/bundle-analyzer")({
   enabled: process.env.ANALYZE === "true",
 });
@@ -13,18 +14,12 @@ assertNoPublicSecrets(process.env);
 const nextConfig = {
   reactStrictMode: true,
   images: {
-    remotePatterns: [
-      { protocol: "https", hostname: "ipredict-stellar.vercel.app" },
-      { protocol: "https", hostname: "images.unsplash.com" },
-      { protocol: "https", hostname: "coin-images.coingecko.com" },
-      { protocol: "https", hostname: "assets.coingecko.com" },
-      { protocol: "https", hostname: "cryptologos.cc" },
-      { protocol: "https", hostname: "s2.coinmarketcap.com" },
-      { protocol: "https", hostname: "i.ibb.co" },
-      { protocol: "https", hostname: "raw.githubusercontent.com" },
-      { protocol: "https", hostname: "avatars.githubusercontent.com" },
-      { protocol: "https", hostname: "www.drips.network" },
-    ],
+    remotePatterns: allowedImageHosts.map((hostname) => ({
+      protocol: "https",
+      hostname,
+      port: "",
+      pathname: "/**",
+    })),
   },
   webpack: (config, { isServer }) => {
     if (!isServer) {

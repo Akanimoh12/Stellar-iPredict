@@ -43,6 +43,8 @@ export const en = {
     logoLabel: "iPredict home",
     openMenu: "Open menu",
     closeMenu: "Close menu",
+    switchToLight: "Switch to light theme",
+    switchToDark: "Switch to dark theme",
   },
   footer: {
     product: "Product",
@@ -91,6 +93,36 @@ export const en = {
     topPredictors: "Top Predictors",
     mostActive: "Most Active",
     topReferrers: "Top Referrers",
+    fallbackTitle: "Leaderboard failed to load",
+    loadFailed: "Failed to load leaderboard",
+    empty: {
+      top_predictors: {
+        title: "No rankings yet",
+        description: "Be the first to place a prediction and claim the top spot!",
+      },
+      most_active: {
+        title: "No activity yet",
+        description: "Place a prediction to appear on the most active rankings.",
+      },
+      top_referrers: {
+        title: "No referrers yet",
+        description: "Referrals will appear here once players register and refer others.",
+      },
+    },
+    error: {
+      top_predictors: {
+        title: "Top predictors unavailable",
+        description: "Rankings could not be loaded. Check your connection and try again.",
+      },
+      most_active: {
+        title: "Most active unavailable",
+        description: "Activity rankings could not be loaded. Check your connection and try again.",
+      },
+      top_referrers: {
+        title: "Top referrers unavailable",
+        description: "Referral rankings could not be loaded. Check your connection and try again.",
+      },
+    },
   },
   markets: {
     closingSoon: "Closing Soon",
@@ -173,6 +205,11 @@ export const en = {
     outcome: "Outcome",
     payout: "Payout",
     action: "Action",
+    showing: (from: number, to: number, total: number) =>
+      `Showing ${from} to ${to} of ${total} bets`,
+    previous: "Previous",
+    next: "Next",
+    page: (current: number, total: number) => `Page ${current} of ${total}`,
     claim: "Claim",
     claimed: "Payout claimed successfully!",
   },
@@ -220,6 +257,9 @@ export const en = {
     questionPlaceholder: "Will Bitcoin reach $100K by end of 2025?",
     category: "Category",
     imageUrl: "Image URL",
+    imageUrlHint: (hosts: string) => `Use HTTPS with an allowed host or a local path. Allowed hosts: ${hosts}`,
+    invalidImageUrl: (hosts: string) =>
+      `Image URL must use HTTPS and one of these hosts: ${hosts}`,
     duration: "Duration",
     durations: {
       hour1: "1 Hour",

@@ -5,7 +5,7 @@ use soroban_sdk::{
     Address, BytesN, Env, IntoVal, String, Symbol, Val, Vec,
 };
 
-// ── Constants ─────────────────────────────────────────────────────────────────
+// â”€â”€ Constants â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // Units (#799): durations are ledger seconds; amounts are 7-decimal stroops.
 const SECONDS_PER_HOUR: u64 = 3_600;
@@ -23,6 +23,8 @@ const RATE_WINDOW_SECS: u64 = SECONDS_PER_HOUR;
 /// Markets that may be created per `RATE_WINDOW_SECS`.
 const MAX_MARKETS_PER_HOUR: u32 = 10;
 const MAX_BETTOR_PAGE: u32 = 50; // upper bound on bettors returned per paged read (#786)
+const MAX_MARKET_PAGE: u32 = 50; // hard maximum markets returned per paged status read (#1134)
+const MAX_MARKET_SCAN: u32 = 250; // hard maximum market ids examined per call (#1134)
 
 /// Storage layout version. Bump with a matching `migrate` step (#791).
 /// Contracts deployed before versioning have no stored value and read as 1.
@@ -45,7 +47,7 @@ pub struct MarketDurationBounds {
 // A one-sided pool has no winners; such markets must be cancelled instead.
 const MIN_SIDE_LIQUIDITY: i128 = MIN_BET;
 
-// Fee constants — multiply before divide to avoid precision loss
+// Fee constants â€” multiply before divide to avoid precision loss
 const TOTAL_FEE_BPS: i128 = 200;
 const PLATFORM_FEE_BPS: i128 = 150;
 const BPS_DENOM: i128 = 10_000;
@@ -55,16 +57,16 @@ const LOSE_POINTS: u64 = 10;
 const WIN_TOKENS: i128 = 10_0000000;
 const LOSE_TOKENS: i128 = 2_0000000;
 
-// ── Storage TTL and Archival Strategy (Issue #533) ──────────────────────────
+// â”€â”€ Storage TTL and Archival Strategy (Issue #533) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // All persistent storage entries require explicit TTL management. Soroban entries
 // expire and are archived after TTL_BUMP seconds; archived entries can be restored
 // but incur significant gas costs. The oracle uses a two-level TTL strategy:
 //
-// TTL_BUMP (3,153,600 seconds ≈ 36.5 days):
+// TTL_BUMP (3,153,600 seconds â‰ˆ 36.5 days):
 //   Initial TTL set on each storage write. Short enough to clean up abandoned
 //   entries within ~36 days, but sufficient for normal market operation.
 //
-// TTL_HIGH (6,307,200 seconds ≈ 73 days):
+// TTL_HIGH (6,307,200 seconds â‰ˆ 73 days):
 //   Extended TTL when calling extend_ttl(). Markets and submissions remain alive
 //   for up to 73 days, comfortably exceeding the maximum submission lifetime:
 //   - Market expiry to submission window: immediate
@@ -73,15 +75,15 @@ const LOSE_TOKENS: i128 = 2_0000000;
 //   - Maximum total: 96 hours (4 days) from submission to finalization
 //
 // Every state transition extends TTL to prevent expiry during long disputes:
-// - submit_outcome() → extend_ttl (submission active)
-// - challenge() → extend_ttl (escalated, awaiting council)
-// - resolve_challenge() → extend_ttl (finalized, settlement happens)
-// - finalize_outcome() → extend_ttl (unchallenged finalization)
-// - finalize_challenge_timeout() → extend_ttl (timeout fallback)
+// - submit_outcome() â†’ extend_ttl (submission active)
+// - challenge() â†’ extend_ttl (escalated, awaiting council)
+// - resolve_challenge() â†’ extend_ttl (finalized, settlement happens)
+// - finalize_outcome() â†’ extend_ttl (unchallenged finalization)
+// - finalize_challenge_timeout() â†’ extend_ttl (timeout fallback)
 //
 // Cost implications:
 // - Each extend_ttl call costs ~1000-2000 gas; network writes ~$0.0001 at 10 stroops/op
-// - A typical 4-day dispute costs ~4 TTL extensions ≈ $0.0004
+// - A typical 4-day dispute costs ~4 TTL extensions â‰ˆ $0.0004
 // - Storage is restored from archival on demand (~5000 gas per restore)
 // - Expected cost for oracle operations: <$0.001 per transaction in 2025 conditions
 //
@@ -91,14 +93,14 @@ const LOSE_TOKENS: i128 = 2_0000000;
 const TTL_BUMP: u32 = 3_153_600;
 const TTL_HIGH: u32 = 6_307_200;
 
-// ── Optimistic oracle (docs/ORACLE_AND_BACKEND.md — Option B) ─────────────────
+// â”€â”€ Optimistic oracle (docs/ORACLE_AND_BACKEND.md â€” Option B) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Anyone may post an outcome with a bond once a market has expired. If nobody
 // challenges inside CHALLENGE_WINDOW the outcome finalizes and the bond is
 // returned. A challenger posting a strictly larger bond escalates the market to
 // the resolution council.
 
-const SUBMITTER_BOND: i128 = 100 * STROOPS_PER_XLM; // 100 XLM — minimum submitter bond
-const DISPUTER_BOND: i128  = 200 * STROOPS_PER_XLM; // 200 XLM — minimum disputer bond
+const SUBMITTER_BOND: i128 = 100 * STROOPS_PER_XLM; // 100 XLM â€” minimum submitter bond
+const DISPUTER_BOND: i128  = 200 * STROOPS_PER_XLM; // 200 XLM â€” minimum disputer bond
 const CHALLENGE_WINDOW: u64 = SECONDS_PER_DAY;      // 24h to challenge a submission
 const COUNCIL_WINDOW: u64   = 3 * SECONDS_PER_DAY;  // 72h for the council to rule
 const COUNCIL_FEE_BPS: i128 = 1_000;      // 10% of the loser's bond
@@ -107,7 +109,7 @@ const COUNCIL_FEE_BPS: i128 = 1_000;      // 10% of the loser's bond
 const SUBMITTER_WIN_SHARE_BPS: i128 = 5_000;
 const CANCELLATION_DEADLINE: u64 = 7 * SECONDS_PER_DAY; // 7d after expiry before permissionless cancellation
 
-// ── Errors ────────────────────────────────────────────────────────────────────
+// â”€â”€ Errors â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[contracterror]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -133,7 +135,7 @@ pub enum MarketError {
     NotAuthorized      = 18,
     MarketNotCancelled = 19,
     RateLimitExceeded  = 20,
-    // ── Optimistic oracle ──
+    // â”€â”€ Optimistic oracle â”€â”€
     SubmissionExists   = 21,          // a submission already exists for this market
     SubmissionNotFound = 22,          // no submission exists for this market
     AlreadyChallenged  = 23,          // the submission has already been disputed
@@ -154,14 +156,14 @@ pub enum MarketError {
     InvalidImageUrl    = 38,          // image_url not empty and not https:// or over MAX_IMAGE_URL_LEN (#1135)
 }
 
-// ── Storage Keys ──────────────────────────────────────────────────────────────
+// â”€â”€ Storage Keys â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DataKey {
     Admin,
     PendingAdmin,          // two-step admin transfer: proposed, not yet accepted
-    // Config addresses — all in instance storage (shared, cheap)
-    Cfg,                   // single packed Config struct — 1 read instead of 5
+    // Config addresses â€” all in instance storage (shared, cheap)
+    Cfg,                   // single packed Config struct â€” 1 read instead of 5
     MarketCount,
     AccumulatedFees,
     Market(u64),
@@ -173,15 +175,15 @@ pub enum DataKey {
     FeeRecipient(Address),
     HasReferrer(Address),
     RateWindow,            // packed u64: high32=window_start_hi, low32=count
-    Submission(u64),       // market_id → OracleSubmission (optimistic oracle)
+    Submission(u64),       // market_id â†’ OracleSubmission (optimistic oracle)
     // Configurable oracle parameters (Issue #525, #526)
     SubmitterBond,         // i128: configurable submitter bond minimum
     DisputerBond,          // i128: configurable disputer bond minimum
     ChallengeWindow,       // u64: challenge window in seconds
     CouncilWindow,         // u64: council window in seconds
     // Multisig voting (Issue #527)
-    CouncilVote(u64, Address),  // market_id, member → CouncilVoteRecord
-    CouncilVoteCount(u64),      // market_id → vote count
+    CouncilVote(u64, Address),  // market_id, member â†’ CouncilVoteRecord
+    CouncilVoteCount(u64),      // market_id â†’ vote count
     CouncilQuorum,              // u32: absolute council vote quorum (#1160), unset = derived
     ResolverLastActive(Address), // u64: ledger timestamp of the resolver's last action (#1158)
     Categories,                 // allowed market categories registry (Issue #1016)
@@ -189,7 +191,7 @@ pub enum DataKey {
     SchemaVersion,              // u32: storage layout version (#790, #791)
 }
 
-// ── Config packed into one instance storage slot ───────────────────────────
+// â”€â”€ Config packed into one instance storage slot â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Config {
@@ -199,7 +201,7 @@ pub struct Config {
     pub xlm_sac:    Address,
 }
 
-// ── BetEntry: Bet + Gross + BetCount in one slot ──────────────────────────
+// â”€â”€ BetEntry: Bet + Gross + BetCount in one slot â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BetEntry {
@@ -210,7 +212,7 @@ pub struct BetEntry {
     pub count:   u32,  // how many times this user has bet on this market
 }
 
-// ── Domain Structs ────────────────────────────────────────────────────────────
+// â”€â”€ Domain Structs â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -250,7 +252,7 @@ pub struct Market {
     pub bet_count: u32,
 }
 
-// Kept for ABI compatibility — frontend reads Bet fields
+// Kept for ABI compatibility â€” frontend reads Bet fields
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Bet {
@@ -259,13 +261,13 @@ pub struct Bet {
     pub claimed: bool,
 }
 
-// ── Optimistic Oracle State Machine ───────────────────────────────────────────
+// â”€â”€ Optimistic Oracle State Machine â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 //
-//   OPEN → SUBMITTED (anyone posts outcome + bond)
-//        → CHALLENGED (disputer posts larger bond within CHALLENGE_WINDOW)
-//          → ESCALATED (council rules within COUNCIL_WINDOW)
-//            → FINALIZED (council decision, bonds distributed)
-//        → FINALIZED (unchallenged after CHALLENGE_WINDOW)
+//   OPEN â†’ SUBMITTED (anyone posts outcome + bond)
+//        â†’ CHALLENGED (disputer posts larger bond within CHALLENGE_WINDOW)
+//          â†’ ESCALATED (council rules within COUNCIL_WINDOW)
+//            â†’ FINALIZED (council decision, bonds distributed)
+//        â†’ FINALIZED (unchallenged after CHALLENGE_WINDOW)
 //
 // `Challenged` is the instant a disputer's bond lands; the same call escalates
 // to the council, so it is only ever observed through the `challenged` event.
@@ -304,11 +306,11 @@ pub struct CouncilVoteRecord {
     pub voted_at:  u64,
 }
 
-// ── Oracle Events ─────────────────────────────────────────────────────────────
+// â”€â”€ Oracle Events â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Topics are (Symbol "oracle", Symbol <action>) so the indexer can route on
 // domain/action exactly as it does for "mkt"/"referral". Payload structs are
-// emitted as maps — field names below are the indexer contract.
-// See docs/ORACLE_AND_BACKEND.md → "Oracle Event Topics".
+// emitted as maps â€” field names below are the indexer contract.
+// See docs/ORACLE_AND_BACKEND.md â†’ "Oracle Event Topics".
 
 #[contractevent(topics = ["oracle", "submitted"])]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -416,19 +418,7 @@ pub struct AdminTransitionEvent {
     pub occurred_at: u64,
 }
 
-/// Emitted when a bettor tops up an existing same-side position (#1131).
-/// First-time bets do not emit this event. `delta` is the gross amount of the
-/// top-up; `new_total` is the bettor's cumulative gross on this market.
-#[contractevent(topics = ["mkt", "bet_increased"])]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct BetIncreasedEvent {
-    pub market_id: u64,
-    pub bettor:    Address,
-    pub delta:     i128,
-    pub new_total: i128,
-}
-
-// ── Contract ──────────────────────────────────────────────────────────────────
+// â”€â”€ Contract â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[contract]
 pub struct PredictionMarketContract;
@@ -467,12 +457,12 @@ impl PredictionMarketContract {
         Ok(())
     }
 
-    // ── Upgradeability & Config (admin only) ──────────────────────────────────
+    // â”€â”€ Upgradeability & Config (admin only) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     // Allows fixing a bad config (e.g. wrong XLM SAC) or shipping a bug fix
     // without redeploying and losing all markets/bets/contract address.
 
     /// Replace this contract's WASM bytecode in place. Admin only.
-    /// Storage is preserved — only the executable changes.
+    /// Storage is preserved â€” only the executable changes.
     pub fn upgrade(env: Env, admin: Address, new_wasm_hash: BytesN<32>) -> Result<(), MarketError> {
         Self::require_admin(&env, &admin)?;
         admin.require_auth();
@@ -690,7 +680,7 @@ impl PredictionMarketContract {
         env.storage().instance().get(&DataKey::CouncilWindow).unwrap_or(COUNCIL_WINDOW)
     }
 
-    // ── Resolver Management ───────────────────────────────────────────────
+    // â”€â”€ Resolver Management â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     pub fn add_resolver(env: Env, admin: Address, resolver: Address) -> Result<(), MarketError> {
         Self::require_admin(&env, &admin)?;
@@ -733,7 +723,7 @@ impl PredictionMarketContract {
         env.storage().instance().get(&DataKey::Resolvers).unwrap_or(Vec::new(&env))
     }
 
-    // ── Fee Recipient Management ──────────────────────────────────────────
+    // â”€â”€ Fee Recipient Management â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     pub fn add_fee_recipient(env: Env, admin: Address, recipient: Address) -> Result<(), MarketError> {
         Self::require_admin(&env, &admin)?;
@@ -751,7 +741,7 @@ impl PredictionMarketContract {
         Ok(())
     }
 
-    // ── Category Registry Management (admin only, Issue #1016) ─────────────
+    // â”€â”€ Category Registry Management (admin only, Issue #1016) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     pub fn add_category(env: Env, admin: Address, category: Category) -> Result<(), MarketError> {
         Self::require_admin(&env, &admin)?;
@@ -813,7 +803,7 @@ impl PredictionMarketContract {
         false
     }
 
-    // ── Market Management ─────────────────────────────────────────────────
+    // â”€â”€ Market Management â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     pub fn create_market(
         env: Env,
@@ -858,13 +848,13 @@ impl PredictionMarketContract {
         let mkt_key = DataKey::Market(market_id);
         env.storage().persistent().set(&mkt_key, &market);
         env.storage().persistent().extend_ttl(&mkt_key, TTL_BUMP, TTL_HIGH);
-        // OPT: removed BettorCount write here — now written lazily on first bet
+        // OPT: removed BettorCount write here â€” now written lazily on first bet
         env.storage().instance().set(&DataKey::MarketCount, &market_id);
 
         Ok(market_id)
     }
 
-    // ── Betting ───────────────────────────────────────────────────────────
+    // â”€â”€ Betting â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     pub fn place_bet(
         env: Env,
         user: Address,
@@ -879,7 +869,7 @@ impl PredictionMarketContract {
             return Err(MarketError::BetTooSmall);
         }
 
-        // OPT: load market first — cheapest early-exit if not found
+        // OPT: load market first â€” cheapest early-exit if not found
         let mut market = Self::load_market(&env, market_id)?;
         if market.cancelled  { return Err(MarketError::MarketCancelled); }
         if market.resolved   { return Err(MarketError::MarketResolved); }
@@ -897,22 +887,22 @@ impl PredictionMarketContract {
 
         let is_increase = existing.is_some();
 
-        // ── Fee calculation ───────────────────────────────────────────────
+        // â”€â”€ Fee calculation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         let (platform_fee, referral_fee, net) = split_fee(amount);
 
         // OPT: one Config read instead of 4 separate instance reads
         let cfg = Self::load_config(&env)?;
 
-        // ── XLM transfer user → this contract ────────────────────────────
+        // â”€â”€ XLM transfer user â†’ this contract â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         let xlm = token::Client::new(&env, &cfg.xlm_sac);
         let this = env.current_contract_address();
         xlm.transfer(&user, &this, &amount);
 
-        // ── Accumulated fees ──────────────────────────────────────────────
+        // â”€â”€ Accumulated fees â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         let mut acc_fees: i128 = env.storage().instance().get(&DataKey::AccumulatedFees).unwrap_or(0);
         acc_fees += platform_fee;
 
-        // ── Referral ──────────────────────────────────────────────────────
+        // â”€â”€ Referral â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         // A cached `true` is final: the registry never lets a referrer change.
         // A cached `false` goes stale if the user registers a referrer later, so
         // re-check it with the registry's read-only `has_referrer` (#772).
@@ -947,7 +937,7 @@ impl PredictionMarketContract {
         if !paid_referrer { acc_fees += referral_fee; }
         env.storage().instance().set(&DataKey::AccumulatedFees, &acc_fees);
 
-        // ── Write BetEntry (net + gross + count in one write) ─────────────
+        // â”€â”€ Write BetEntry (net + gross + count in one write) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         let new_entry = match existing {
             Some(mut e) => { e.net += net; e.gross += amount; e.count += 1; e }
             None        => BetEntry { net, gross: amount, is_yes, claimed: false, count: 1 }
@@ -965,12 +955,12 @@ impl PredictionMarketContract {
         env.storage().persistent().set(&bet_key, &new_entry);
         env.storage().persistent().extend_ttl(&bet_key, TTL_BUMP, TTL_HIGH);
 
-        // ── Bettor index (first bet only) ─────────────────────────────────
+        // â”€â”€ Bettor index (first bet only) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         if !is_increase {
             let cnt_key = DataKey::BettorCount(market_id);
             let count: u32 = env.storage().persistent().get(&cnt_key).unwrap_or(0);
             let slot_key = DataKey::BettorAt(market_id, count);
-            // OPT: no clone — user is moved here and we don't need it after
+            // OPT: no clone â€” user is moved here and we don't need it after
             env.storage().persistent().set(&slot_key, &user);
             env.storage().persistent().extend_ttl(&slot_key, TTL_BUMP, TTL_HIGH);
             let new_count = count + 1;
@@ -979,7 +969,7 @@ impl PredictionMarketContract {
             market.bet_count += 1;
         }
 
-        // ── Market totals ─────────────────────────────────────────────────
+        // â”€â”€ Market totals â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         if is_yes { market.total_yes += net; } else { market.total_no += net; }
         let mkt_key = DataKey::Market(market_id);
         env.storage().persistent().set(&mkt_key, &market);
@@ -987,7 +977,7 @@ impl PredictionMarketContract {
         Ok(())
     }
 
-    // ── Resolution ────────────────────────────────────────────────────────
+    // â”€â”€ Resolution â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     pub fn resolve_market(
         env: Env,
@@ -1009,7 +999,7 @@ impl PredictionMarketContract {
         Ok(())
     }
 
-    // ── Optimistic Oracle ─────────────────────────────────────────────────
+    // â”€â”€ Optimistic Oracle â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     // Bonded, permissionless resolution. See docs/ORACLE_AND_BACKEND.md.
 
     /// Post an outcome for an expired market with a bond, opening the challenge
@@ -1018,7 +1008,7 @@ impl PredictionMarketContract {
     ///
     /// First-come: front-running a submission is an accepted risk, since the
     /// unchallenged path only returns the submitter's own bond. See
-    /// docs/ORACLE_AND_BACKEND.md § "Front-running analysis" (#604).
+    /// docs/ORACLE_AND_BACKEND.md Â§ "Front-running analysis" (#604).
     pub fn submit_outcome(
         env: Env,
         submitter: Address,
@@ -1085,7 +1075,7 @@ impl PredictionMarketContract {
 
     /// Dispute an open submission by posting a strictly larger bond inside the
     /// challenge window. The challenger implicitly asserts the opposite outcome.
-    /// Escalates straight to the council — emits both `challenged` and
+    /// Escalates straight to the council â€” emits both `challenged` and
     /// `escalated`.
     pub fn challenge(
         env: Env,
@@ -1181,7 +1171,7 @@ impl PredictionMarketContract {
             .transfer(&env.current_contract_address(), &submission.submitter, &submission.bond);
 
         // A market cancelled or force-resolved out of band while the window was
-        // open still releases the bond — it just does not resolve again.
+        // open still releases the bond â€” it just does not resolve again.
         if !market.resolved && !market.cancelled {
             Self::apply_resolution(&env, &mut market, submission.outcome)?;
         }
@@ -1257,8 +1247,8 @@ impl PredictionMarketContract {
     /// threshold is reached. (Issue #527)
     ///
     /// Bond distribution follows the design doc:
-    ///  - submitter correct → own bond back + half the disputer bond
-    ///  - disputer correct  → both bonds, less a 10% council fee on the loser's bond
+    ///  - submitter correct â†’ own bond back + half the disputer bond
+    ///  - disputer correct  â†’ both bonds, less a 10% council fee on the loser's bond
     /// Whatever the winner does not take is credited to AccumulatedFees, so the
     /// escrow always nets to zero.
     pub fn resolve_challenge(
@@ -1433,7 +1423,7 @@ impl PredictionMarketContract {
         Ok(())
     }
 
-    // ── Cancellation ──────────────────────────────────────────────────────
+    // â”€â”€ Cancellation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     pub fn cancel_market(env: Env, admin: Address, market_id: u64) -> Result<(), MarketError> {
         Self::require_admin(&env, &admin)?;
@@ -1448,7 +1438,7 @@ impl PredictionMarketContract {
         env.storage().persistent().set(&mkt_key, &market);
         env.storage().persistent().extend_ttl(&mkt_key, TTL_BUMP, TTL_HIGH);
 
-        // Reclaim fees — net * fee_rate / (1 - fee_rate)
+        // Reclaim fees â€” net * fee_rate / (1 - fee_rate)
         let net_pool    = market.total_yes + market.total_no;
         let fees_in_pool = net_pool * TOTAL_FEE_BPS / (BPS_DENOM - TOTAL_FEE_BPS);
         let mut acc_fees: i128 = env.storage().instance().get(&DataKey::AccumulatedFees).unwrap_or(0);
@@ -1464,7 +1454,7 @@ impl PredictionMarketContract {
         let market = Self::load_market(&env, market_id)?;
         if !market.cancelled { return Err(MarketError::MarketNotCancelled); }
 
-        // OPT: read BetEntry (which now contains gross) — was a separate BetGross key
+        // OPT: read BetEntry (which now contains gross) â€” was a separate BetGross key
         let bet_key = DataKey::Bet(market_id, user.clone());
         let mut entry: BetEntry = env.storage().persistent().get(&bet_key)
             .ok_or(MarketError::NoBetFound)?;
@@ -1522,7 +1512,7 @@ impl PredictionMarketContract {
         Ok(())
     }
 
-    // ── Claim ─────────────────────────────────────────────────────────────
+    // â”€â”€ Claim â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     // OPT: one Config read replaces 3 separate reads (xlm_sac, leaderboard, token)
 
     /// Standard self-service claim: the winning/participating user submits their
@@ -1532,14 +1522,14 @@ impl PredictionMarketContract {
         Self::execute_claim(&env, &user, market_id)
     }
 
-    // ── Claim For (#787) ──────────────────────────────────────────────────
+    // â”€â”€ Claim For (#787) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     //
     // `claim_for` lets any `sponsor` trigger a claim on behalf of `user`.
     // The sponsor pays the transaction fee (XLM stroop fee), but the XLM
     // payout and all rewards are still routed to `user`.
     //
     // Authorization model:
-    //   * The sponsor signs and pays the Stellar fee — `sponsor.require_auth()`.
+    //   * The sponsor signs and pays the Stellar fee â€” `sponsor.require_auth()`.
     //   * No `user.require_auth()` is needed: the user benefits unconditionally
     //     and cannot be harmed (funds go to their address, not the sponsor's).
     //   * The re-entrancy guard (`entry.claimed = true` before any external call)
@@ -1563,7 +1553,7 @@ impl PredictionMarketContract {
         Self::execute_claim(&env, &user, market_id)
     }
 
-    // ── Withdraw Fees ─────────────────────────────────────────────────────
+    // â”€â”€ Withdraw Fees â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     pub fn withdraw_fees(env: Env, caller: Address, recipient: Address) -> Result<i128, MarketError> {
         caller.require_auth();
@@ -1581,7 +1571,7 @@ impl PredictionMarketContract {
         Ok(fees)
     }
 
-    // ── View Functions ────────────────────────────────────────────────────
+    // â”€â”€ View Functions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     pub fn get_market(env: Env, market_id: u64) -> Result<Market, MarketError> {
         Self::load_market(&env, market_id)
@@ -1685,11 +1675,15 @@ impl PredictionMarketContract {
     ) -> Vec<Market> {
         let total = Self::get_market_count(env.clone());
         let mut result = Vec::new(&env);
-        let cap = if limit == 0 { 20 } else { limit.min(50) };
+        let cap = if limit == 0 { 20 } else { limit.min(MAX_MARKET_PAGE) };
         let now = env.ledger().timestamp();
         let start = if start_id == 0 { 1 } else { start_id };
 
-        for id in start..=total {
+        // Bound the scan so a mostly-non-matching status cannot exhaust the
+        // Soroban CPU/read budget by walking every stored market id (#1134).
+        let scan_end = total.min(start.saturating_add(MAX_MARKET_SCAN as u64 - 1));
+
+        for id in start..=scan_end {
             if let Ok(m) = Self::load_market(&env, id) {
                 let matches = match status {
                     MarketStatus::Cancelled => m.cancelled,
@@ -1723,7 +1717,7 @@ impl PredictionMarketContract {
         Self::get_markets_by_status(env, MarketStatus::Cancelled, start_id, limit)
     }
 
-    // ── Internal Helpers ──────────────────────────────────────────────────
+    // â”€â”€ Internal Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     /// Shared claim logic used by both `claim` (self-service) and `claim_for`
     /// (sponsored).
@@ -1945,10 +1939,10 @@ impl PredictionMarketContract {
 
     // OPT: CreationWindow packed into two u32s stored as separate u32 keys
     // to avoid struct serialization. Actually simpler: store as (u64, u32) tuple
-    // via a single key — Soroban serializes tuples efficiently.
+    // via a single key â€” Soroban serializes tuples efficiently.
     fn check_rate(env: &Env) -> Result<(), MarketError> {
         let now = env.ledger().timestamp();
-        // (window_start, count) packed — 1 read instead of 1 struct deserialize
+        // (window_start, count) packed â€” 1 read instead of 1 struct deserialize
         let (ws, cnt): (u64, u32) = env.storage().instance()
             .get(&DataKey::RateWindow)
             .unwrap_or((now, 0));

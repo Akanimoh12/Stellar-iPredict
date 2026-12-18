@@ -398,6 +398,14 @@ impl LeaderboardContract {
         Self::stats_for_season(&env, season, &user)
     }
 
+    /// Return the current-season aggregate record for one player.
+    ///
+    /// This named getter keeps callers from having to combine `get_points`,
+    /// `get_rank`, and the individual win/loss fields themselves.
+    pub fn get_player(env: Env, user: Address) -> PlayerStats {
+        Self::get_stats(env, user)
+    }
+
     pub fn get_season_stats(env: Env, season: u32, user: Address) -> PlayerStats {
         Self::stats_for_season(&env, season, &user)
     }

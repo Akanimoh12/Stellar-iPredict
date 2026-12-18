@@ -397,6 +397,15 @@ pub struct MarketCancelledEvent {
     pub cancelled_at:  u64,
 }
 
+#[contractevent(topics = ["admin", "transition"])]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminTransitionEvent {
+    pub actor:     Address,
+    pub action:    Symbol,
+    pub subject:   Address,
+    pub occurred_at: u64,
+}
+
 // ── Contract ──────────────────────────────────────────────────────────────────
 
 #[contract]
@@ -493,6 +502,12 @@ impl PredictionMarketContract {
         Self::require_admin(&env, &admin)?;
         admin.require_auth();
         env.storage().instance().set(&DataKey::PendingAdmin, &new_admin);
+        AdminTransitionEvent {
+            actor: admin,
+            action: Symbol::new(&env, "proposed"),
+            subject: new_admin,
+            occurred_at: env.ledger().timestamp(),
+        }.publish(&env);
         Ok(())
     }
 
@@ -504,6 +519,12 @@ impl PredictionMarketContract {
         if pending != new_admin { return Err(MarketError::NotAdmin); }
         env.storage().instance().set(&DataKey::Admin, &new_admin);
         env.storage().instance().remove(&DataKey::PendingAdmin);
+        AdminTransitionEvent {
+            actor: new_admin.clone(),
+            action: Symbol::new(&env, "accepted"),
+            subject: new_admin,
+            occurred_at: env.ledger().timestamp(),
+        }.publish(&env);
         Ok(())
     }
 

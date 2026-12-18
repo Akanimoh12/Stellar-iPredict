@@ -1,6 +1,9 @@
 import type { Config } from "tailwindcss";
 
+const color = (variable: string) => `rgb(var(${variable}) / <alpha-value>)`;
+
 const config: Config = {
+  darkMode: "class",
   content: [
     "./src/app/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/components/**/*.{js,ts,jsx,tsx,mdx}",
@@ -9,28 +12,37 @@ const config: Config = {
     extend: {
       colors: {
         primary: {
-          50: "#faf5ff",
-          100: "#f3e8ff",
-          200: "#e9d5ff",
-          300: "#d8b4fe",
-          400: "#c084fc",
-          500: "#a855f7",
-          600: "#9333ea",
-          700: "#7e22ce",
-          800: "#6b21a8",
-          900: "#581c87",
-          950: "#3b0764",
+          50: color("--color-primary-50"),
+          100: color("--color-primary-100"),
+          200: color("--color-primary-200"),
+          300: color("--color-primary-300"),
+          400: color("--color-primary-400"),
+          500: color("--color-primary-500"),
+          600: color("--color-primary-600"),
+          700: color("--color-primary-700"),
+          800: color("--color-primary-800"),
+          900: color("--color-primary-900"),
+          950: color("--color-primary-950"),
         },
         accent: {
-          green: "#22c55e",
-          red: "#f87171",
-          yellow: "#eab308",
+          green: color("--color-accent-green"),
+          red: color("--color-accent-red"),
+          yellow: color("--color-accent-yellow"),
         },
         surface: {
-          DEFAULT: "#0f0f14",
-          card: "#1a1a24",
-          hover: "#24243a",
-          border: "#2e2e48",
+          DEFAULT: color("--color-surface"),
+          card: color("--color-surface-card"),
+          hover: color("--color-surface-hover"),
+          border: color("--color-surface-border"),
+        },
+        slate: {
+          100: color("--color-text-primary"),
+          200: color("--color-text-secondary"),
+          300: color("--color-text-secondary"),
+          400: color("--color-text-secondary"),
+          500: color("--color-text-muted"),
+          600: color("--color-text-subtle"),
+          700: color("--color-text-subtle"),
         },
       },
       fontFamily: {

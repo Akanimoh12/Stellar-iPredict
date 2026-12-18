@@ -6,6 +6,7 @@ import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { FiX } from "react-icons/fi";
 import WalletConnect from "@/components/wallet/WalletConnect";
+import ThemeToggle from "@/components/ui/ThemeToggle";
 import { t } from "@/i18n";
 
 const NAV_LINKS = [
@@ -66,13 +67,16 @@ export default function MobileMenu({ isOpen, onClose }: MobileMenuProps) {
               className="rounded-lg"
             />
           </Link>
-          <button
-            onClick={onClose}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-surface-hover transition-colors"
-            aria-label={t.nav.closeMenu}
-          >
-            <FiX className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1">
+            <ThemeToggle />
+            <button
+              onClick={onClose}
+              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-surface-hover transition-colors"
+              aria-label={t.nav.closeMenu}
+            >
+              <FiX className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Nav links */}

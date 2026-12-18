@@ -12,6 +12,8 @@ import EmptyState from "@/components/ui/EmptyState";
 import { FiFileText } from "react-icons/fi";
 import { t } from "@/i18n";
 
+const PAGE_SIZE = 10;
+
 interface BetHistoryItem {
   market: Market;
   bet: Bet;
@@ -35,7 +37,16 @@ export default function BetHistory({ bets, loading }: BetHistoryProps) {
   const { submit, loading: claiming, stage, error, reset } = useClaim();
   const { showToast } = useToast();
   const [claimingId, setClaimingId] = React.useState<number | null>(null);
+  const [page, setPage] = React.useState(0);
   const isClaimingRef = React.useRef<number | null>(null);
+  const totalPages = Math.max(1, Math.ceil(bets.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages - 1);
+  const startIndex = currentPage * PAGE_SIZE;
+  const visibleBets = bets.slice(startIndex, startIndex + PAGE_SIZE);
+
+  React.useEffect(() => {
+    setPage(0);
+  }, [bets.length]);
 
   React.useEffect(() => {
     if (stage === "confirmed") {
@@ -91,7 +102,7 @@ export default function BetHistory({ bets, loading }: BetHistoryProps) {
               </tr>
             </thead>
             <tbody>
-              {bets.map(({ market, bet }) => {
+              {visibleBets.map(({ market, bet }, index) => {
                 const status = getOutcomeStatus(market, bet);
                 const won = market.resolved && market.outcome === bet.isYes;
                 const payout = won
@@ -107,7 +118,7 @@ export default function BetHistory({ bets, loading }: BetHistoryProps) {
 
                 return (
                   <tr
-                    key={market.id}
+                    key={`${market.id}-${startIndex + index}`}
                     className="border-b border-surface-border/50 hover:bg-surface-hover/20"
                   >
                     <td className="py-3 pr-4 max-w-[200px]">
@@ -159,6 +170,39 @@ export default function BetHistory({ bets, loading }: BetHistoryProps) {
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {bets.length > 0 && (
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4">
+          <p role="status" aria-live="polite" className="text-xs text-slate-500">
+            {t.history.showing(
+              startIndex + 1,
+              Math.min(startIndex + PAGE_SIZE, bets.length),
+              bets.length
+            )}
+          </p>
+          {totalPages > 1 && (
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setPage((value) => Math.max(0, value - 1))}
+                disabled={currentPage === 0}
+                className="px-3 py-1.5 rounded-lg bg-surface-hover border border-surface-border text-slate-300 text-xs font-medium disabled:opacity-40"
+              >
+                {t.history.previous}
+              </button>
+              <span className="text-xs text-slate-500 px-2">
+                {t.history.page(currentPage + 1, totalPages)}
+              </span>
+              <button
+                onClick={() => setPage((value) => Math.min(totalPages - 1, value + 1))}
+                disabled={currentPage >= totalPages - 1}
+                className="px-3 py-1.5 rounded-lg bg-surface-hover border border-surface-border text-slate-300 text-xs font-medium disabled:opacity-40"
+              >
+                {t.history.next}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

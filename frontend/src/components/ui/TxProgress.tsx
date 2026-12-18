@@ -4,6 +4,7 @@ import React from "react";
 import { FiCheck, FiX } from "react-icons/fi";
 import Spinner from "./Spinner";
 import { NETWORK } from "@/config/network";
+import { t } from "@/i18n";
 
 type TxStep = "building" | "signing" | "submitting" | "confirmed" | "failed";
 

@@ -1,5 +1,5 @@
 import { Pool, types } from "pg";
-import type { FilterableMarketCategory } from "@ipredict/shared";
+import { MARKET_CATEGORIES, type FilterableMarketCategory } from "@ipredict/shared";
 import type { MarketRow } from "./types.js";
 import * as poolModule from "./pool.js";
 
@@ -475,4 +475,53 @@ export async function searchMarkets(
     page,
     limit,
   };
+}
+
+// ── Categories (#1174) ──────────────────────────────────────────────────────
+
+export interface CategoryCount {
+  /** Category name exactly as stored on-chain and in `markets.category`. */
+  name: string;
+  /** Markets still taking bets: not resolved, not cancelled, not past end time. */
+  openMarkets: number;
+  /** Every indexed market in the category, whatever its state. */
+  totalMarkets: number;
+}
+
+/**
+ * Every market category with its open and total market counts.
+ *
+ * The list starts from the contract's category enum (`MARKET_CATEGORIES`, the
+ * registry's defaults) so a category with no markets yet is still listed, then
+ * appends any other category the indexer has stored on a market. Counts come
+ * from one grouped scan over `markets`, served by `idx_markets_category`.
+ */
+export async function getCategoryCounts(
+  db: Queryable = getDefaultDb(),
+): Promise<CategoryCount[]> {
+  const { rows } = await db.query<{ name: string; open_markets: number; total_markets: number }>(
+    `SELECT category AS name,
+            COUNT(*) FILTER (WHERE ${ACTIVE_CLAUSE})::INT AS open_markets,
+            COUNT(*)::INT AS total_markets
+       FROM markets
+      GROUP BY category`,
+  );
+
+  const counted = new Map(
+    rows.map((row) => [
+      row.name.trim(),
+      { openMarkets: Number(row.open_markets), totalMarkets: Number(row.total_markets) },
+    ]),
+  );
+
+  const canonical: string[] = [...MARKET_CATEGORIES];
+  const discovered = [...counted.keys()]
+    .filter((name) => name.length > 0 && !canonical.includes(name))
+    .sort((a, b) => a.localeCompare(b));
+
+  return [...canonical, ...discovered].map((name) => ({
+    name,
+    openMarkets: counted.get(name)?.openMarkets ?? 0,
+    totalMarkets: counted.get(name)?.totalMarkets ?? 0,
+  }));
 }

@@ -77,10 +77,11 @@ const leaderboardErrorResponseSchema = {
 export function registerLeaderboardRoutes(
   server: FastifyInstance,
   pool: Pool,
-  redis?: Redis
+  redis?: Redis,
+  basePath = "/api",
 ): void {
     server.get(
-    "/api/leaderboard",
+    `${basePath}/leaderboard`,
     {
       attachValidation: true,
       schema: {

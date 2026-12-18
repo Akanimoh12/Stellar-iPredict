@@ -70,7 +70,7 @@ None live inside `oracle/src/` or `oracle/src/aggregator/`.
 | [`docs/MEMORY_LEAK_PREVENTION.md`](MEMORY_LEAK_PREVENTION.md) | Heap trend alerts, snapshot capture, known unbounded structures |
 | [`docs/SECRET-ROTATION.md`](SECRET-ROTATION.md) | Secret and key rotation procedures |
 | [`docs/SECURITY_BACKEND.md`](SECURITY_BACKEND.md) | Backend threat model |
-| [`infra/monitoring/synthetic.md`](../infra/monitoring/synthetic.md) | Uptime probes for `/healthz` and `/api/markets` |
+| [`infra/monitoring/synthetic.md`](../infra/monitoring/synthetic.md) | Uptime probes for `/healthz` and `/api/v1/markets` |
 
 ---
 

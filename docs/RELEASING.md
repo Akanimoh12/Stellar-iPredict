@@ -118,9 +118,12 @@ introduces the first breaking change therefore does the following:
 5. **Retire** `v1` only after the sunset date, in a MAJOR platform release whose
    changelog lists the removal under *Removed*.
 
-The `/api/markets*`, leaderboard and stats routes are still served at unversioned
-paths. They are not part of `/api/v1`, and moving or retiring them follows the
-same steps above.
+The `/api/markets*`, leaderboard, stats and categories routes moved under
+`/api/v1` (#1175) by these steps. Their unversioned paths are deprecated
+aliases (same bodies, plus `Deprecation`, `Sunset` and a `successor-version`
+`Link`) until their sunset on **2027-06-30**; remove them in the first MAJOR
+release after that date and list the removal under *Removed*. See
+[API.md](API.md#deprecation-policy).
 
 ## Changelog
 

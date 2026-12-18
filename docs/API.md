@@ -20,7 +20,7 @@ PostgreSQL copy of on-chain state (written by the
 - Default local port: **`4000`** (`PORT` env, see
   [`backend/.env.example`](../backend/.env.example)).
 - Listen host: `0.0.0.0` (`HOST` env).
-- Example: `http://localhost:4000/api/markets`
+- Example: `http://localhost:4000/api/v1/markets`
 
 ### Versioning
 
@@ -29,8 +29,12 @@ PostgreSQL copy of on-chain state (written by the
   `backend/src/api/index.ts` as `API_PREFIX = /api/v1`). Route files declare
   paths relative to the version, so `profile/:address` resolves to
   `/api/v1/profile/:address`.
-- The markets routes (`/api/markets*`), leaderboard, and stats are currently
-  registered at their **unversioned** paths as shown below.
+- Markets (`/api/v1/markets*`), leaderboard, stats and categories are also
+  served under `/api/v1` (#1175). Their historical unversioned paths
+  (`/api/markets*`, `/api/leaderboard`, `/api/stats`, `/api/categories`)
+  remain as **deprecated aliases**: same handlers, same caches, byte-identical
+  bodies, plus the deprecation headers below. Both spellings share one
+  rate-limit bucket and one cache policy. See `backend/src/api/versioning.ts`.
 
 #### Versioning and compatibility policy
 
@@ -48,10 +52,8 @@ is in [Releasing and Versioning](RELEASING.md#api-versioning-and-breaking-change
   behavior incompatibly requires a new major version. A new version is mounted
   alongside the old one; existing versioned paths are not silently redirected
   to or changed into the new version.
-- The unversioned feature routes listed in this reference remain at their
-  current paths. They are not implicitly part of `/api/v1`; any replacement or
-  retirement of those routes will be announced under the same deprecation
-  policy.
+- The unversioned aliases are retired on their Sunset date (below); new code
+  should call the `/api/v1` paths only.
 
 #### Deprecation policy
 
@@ -65,8 +67,14 @@ is in [Releasing and Versioning](RELEASING.md#api-versioning-and-breaking-change
   available and the planned retirement. A security, legal, or data-integrity
   issue may require a shorter period; in that case, notice and migration
   guidance will be provided as early as practical.
-- No API version or endpoint is currently announced as deprecated, and no
-  retirement date has been set.
+- **Currently deprecated:** the unversioned `/api/markets*`, `/api/leaderboard`,
+  `/api/stats` and `/api/categories` aliases, deprecated on 2026-12-18 and
+  retired on **2027-06-30**. Their responses carry
+  `Deprecation: @1797552000`, `Sunset: Wed, 30 Jun 2027 00:00:00 GMT` and
+  `Link: </api/v1/...>; rel="successor-version"`, and the OpenAPI document
+  marks those operations `deprecated: true`. Migrate by prefixing the path with
+  `/api/v1` (for example `/api/markets/42` → `/api/v1/markets/42`); request
+  parameters and response bodies are unchanged.
 
 ### Authentication
 
@@ -95,23 +103,59 @@ no such route is currently registered, so no endpoint requires a token today.
 
 ## Endpoints
 
+- `GET /api/categories` — Market categories with open and total market counts
 - `GET /api/docs` — OpenAPI specification for this API
 - `GET /api/leaderboard` — Leaderboard rankings
 - `GET /api/markets` — List markets with filtering, sorting and pagination
+- `GET /api/markets/live` — Live Server-Sent Events stream for all market odds and pool updates
 - `GET /api/markets/resolution-status` — Whether market resolution is currently delayed
 - `GET /api/markets/search` — Search markets by keyword in the question text
 - `GET /api/markets/unmappable` — Open markets that may be unresolvable, soonest to expire first
 - `GET /api/markets/{id}` — Get details of a market from its ID
 - `GET /api/markets/{id}/bets` — List bets for a market, paginated
+- `GET /api/markets/{id}/live` — Live Server-Sent Events stream for a specific market
 - `GET /api/markets/{id}/odds` — Get derived odds and implied probabilities for a market
 - `POST /api/oracle/submit` — [DEPRECATED] Use /api/v1/oracle/submit instead
 - `GET /api/stats` — Platform-wide aggregate stats
+- `GET /api/v1/categories` — Market categories with open and total market counts
+- `GET /api/v1/leaderboard` — Leaderboard rankings
+- `GET /api/v1/markets` — List markets with filtering, sorting and pagination
+- `GET /api/v1/markets/live` — Live Server-Sent Events stream for all market odds and pool updates
+- `GET /api/v1/markets/resolution-status` — Whether market resolution is currently delayed
+- `GET /api/v1/markets/search` — Search markets by keyword in the question text
+- `GET /api/v1/markets/unmappable` — Open markets that may be unresolvable, soonest to expire first
+- `GET /api/v1/markets/{id}` — Get details of a market from its ID
+- `GET /api/v1/markets/{id}/bets` — List bets for a market, paginated
+- `GET /api/v1/markets/{id}/live` — Live Server-Sent Events stream for a specific market
+- `GET /api/v1/markets/{id}/odds` — Get derived odds and implied probabilities for a market
 - `POST /api/v1/oracle/submit` — Provider submission intake
 - `GET /api/v1/profile/{address}` — Get a user's profile: their bets and leaderboard stats
 - `GET /api/v1/profile/{address}/bets` — Get a user's paginated bet history
+- `GET /api/v1/profile/{address}/claimable` — Positions a user can still claim
+- `GET /api/v1/profile/{address}/referrals` — A user's referral count, earnings and referred addresses
+- `GET /api/v1/stats` — Platform-wide aggregate stats
 - `GET /healthz` — Liveness probe
 - `GET /resolution-status` — Oracle resolution health — detects aggregator unavailability from overdue markets
 - `GET /status` — Public status feed for a status page
+
+---
+
+### GET /api/categories
+
+Every market category with the number of open markets (not resolved, not cancelled, end time in the future) and the total number of indexed markets. Categories from the contract's category set are always listed, with zero counts when they have no markets; any other category found on an indexed market is appended.
+
+**Tags:** markets
+
+**Authentication:** none.
+
+**Parameters:** none.
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Default Response | object |
+| 304 | Not Modified | none |
 
 ---
 
@@ -184,6 +228,24 @@ List markets with filtering, sorting and pagination
 | 200 | Default Response | object |
 | 304 | Not Modified | none |
 | 400 | Default Response | object |
+
+---
+
+### GET /api/markets/live
+
+Live Server-Sent Events stream for all market odds and pool updates
+
+**Tags:** markets
+
+**Authentication:** none.
+
+**Parameters:** none.
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Server-Sent Events event stream | string |
 
 ---
 
@@ -298,6 +360,28 @@ List bets for a market, paginated
 
 ---
 
+### GET /api/markets/{id}/live
+
+Live Server-Sent Events stream for a specific market
+
+**Tags:** markets
+
+**Authentication:** none.
+
+**Parameters:**
+
+| Name | In | Type | Required | Description |
+|------|----|------|----------|-------------|
+| `id` | path | string | yes | — |
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Server-Sent Events event stream | string |
+
+---
+
 ### GET /api/markets/{id}/odds
 
 Get derived odds and implied probabilities for a market
@@ -361,6 +445,254 @@ Platform-wide aggregate stats
 |--------|-------------|------|
 | 200 | Default Response | object |
 | 304 | Not modified — ETag matched | none |
+
+---
+
+### GET /api/v1/categories
+
+Every market category with the number of open markets (not resolved, not cancelled, end time in the future) and the total number of indexed markets. Categories from the contract's category set are always listed, with zero counts when they have no markets; any other category found on an indexed market is appended.
+
+**Tags:** markets
+
+**Authentication:** none.
+
+**Parameters:** none.
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Default Response | object |
+| 304 | Not Modified | none |
+
+---
+
+### GET /api/v1/leaderboard
+
+Returns a paginated leaderboard of top players by points or bet count. This is aggregate, non-user-specific data safe for shared caches.
+
+**Tags:** leaderboard
+
+**Authentication:** none.
+
+**Parameters:**
+
+| Name | In | Type | Required | Description |
+|------|----|------|----------|-------------|
+| `offset` | query | integer | no | Pagination offset (maximum 10000; use cursor-based pagination for deeper results) |
+| `limit` | query | integer | no | Page size (maximum 100) |
+| `sort` | query | string | no | Sort field. One of `points`, `bets`. |
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Default Response | object |
+| 304 | Not modified — ETag matched | none |
+| 400 | Default Response | object |
+
+---
+
+### GET /api/v1/markets
+
+List markets with filtering, sorting and pagination
+
+**Tags:** markets
+
+**Authentication:** none.
+
+**Parameters:**
+
+| Name | In | Type | Required | Description |
+|------|----|------|----------|-------------|
+| `filter` | query | string | no | Filter markets by status. One of `active`, `resolved`, `ended`, `cancelled`, `all`. |
+| `category` | query | string | no | Filter by market category. Accepts: Crypto, Sports, Politics, Entertainment, Science. Case-insensitive and whitespace-trimming. |
+| `sort` | query | string | no | Sort order. One of `newest`, `volume`, `ending_soon`, `bettors`. |
+| `page` | query | integer | no | Page number (1-indexed). (page - 1) × limit must not exceed 10000; use cursor-based pagination for deeper results. |
+| `limit` | query | integer | no | Results per page (maximum 100) |
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Default Response | object |
+| 304 | Not Modified | none |
+| 400 | Default Response | object |
+
+---
+
+### GET /api/v1/markets/live
+
+Live Server-Sent Events stream for all market odds and pool updates
+
+**Tags:** markets
+
+**Authentication:** none.
+
+**Parameters:** none.
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Server-Sent Events event stream | string |
+
+---
+
+### GET /api/v1/markets/resolution-status
+
+Whether market resolution is currently delayed
+
+**Tags:** markets
+
+**Authentication:** none.
+
+**Parameters:** none.
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Default Response | object |
+
+---
+
+### GET /api/v1/markets/search
+
+Full-text search over market questions, ranked by relevance. Returns the same market shape as the list endpoint.
+
+**Tags:** markets
+
+**Authentication:** none.
+
+**Parameters:**
+
+| Name | In | Type | Required | Description |
+|------|----|------|----------|-------------|
+| `q` | query | string | yes | Search keywords. Required, non-empty, and at most 100 characters after trimming. |
+| `page` | query | integer | no | Page number (1-indexed). (page - 1) × limit must not exceed 10000; use cursor-based pagination for deeper results. |
+| `limit` | query | integer | no | Results per page (maximum 100) |
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Default Response | object |
+| 400 | Default Response | object |
+
+---
+
+### GET /api/v1/markets/unmappable
+
+Candidate set for the oracle's mappability sweep (#745). The backend does not know which markets an adapter can query, so it returns open, un-cancelled markets ordered by end_time ascending. Markets already past end_time lead the list: they are the ones holding stakes with no resolution path.
+
+**Tags:** markets
+
+**Authentication:** none.
+
+**Parameters:** none.
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Default Response | object |
+
+---
+
+### GET /api/v1/markets/{id}
+
+Get details of a market from its ID
+
+**Tags:** markets
+
+**Authentication:** none.
+
+**Parameters:**
+
+| Name | In | Type | Required | Description |
+|------|----|------|----------|-------------|
+| `id` | path | string | yes | Positive integer market id |
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Default Response | object |
+| 400 | Default Response | object |
+| 404 | Default Response | object |
+
+---
+
+### GET /api/v1/markets/{id}/bets
+
+List bets for a market, paginated
+
+**Tags:** markets
+
+**Authentication:** none.
+
+**Parameters:**
+
+| Name | In | Type | Required | Description |
+|------|----|------|----------|-------------|
+| `page` | query | integer | no | Page number (1-indexed). (page - 1) × limit must not exceed 10000; use cursor-based pagination for deeper results. |
+| `limit` | query | integer | no | Results per page (maximum 100) |
+| `id` | path | string | yes | Positive integer market id |
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Default Response | object |
+| 400 | Default Response | object |
+| 404 | Default Response | object |
+
+---
+
+### GET /api/v1/markets/{id}/live
+
+Live Server-Sent Events stream for a specific market
+
+**Tags:** markets
+
+**Authentication:** none.
+
+**Parameters:**
+
+| Name | In | Type | Required | Description |
+|------|----|------|----------|-------------|
+| `id` | path | string | yes | — |
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Server-Sent Events event stream | string |
+
+---
+
+### GET /api/v1/markets/{id}/odds
+
+Get derived odds and implied probabilities for a market
+
+**Tags:** markets
+
+**Authentication:** none.
+
+**Parameters:**
+
+| Name | In | Type | Required | Description |
+|------|----|------|----------|-------------|
+| `id` | path | string | yes | Positive integer market id |
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Default Response | object |
+| 400 | Default Response | object |
+| 404 | Default Response | object |
 
 ---
 
@@ -434,6 +766,73 @@ Returns the bets placed by a Stellar address, newest first. This user-specific r
 |--------|-------------|------|
 | 200 | Default Response | object |
 | 400 | Default Response | object |
+
+---
+
+### GET /api/v1/profile/{address}/claimable
+
+Unclaimed bets on resolved markets and refundable stakes on cancelled markets, newest resolution first. `kind` is `winnings` (XLM payout, computed as the contract does), `rewards` (losing side: points and tokens only, amount 0) or `refund` (cancelled market: the gross stake). A position disappears once its claim event is indexed. Cached per address for up to 60s server-side and evicted by the indexer on claim events; the HTTP response itself is never cacheable.
+
+**Tags:** markets
+
+**Authentication:** none.
+
+**Parameters:**
+
+| Name | In | Type | Required | Description |
+|------|----|------|----------|-------------|
+| `address` | path | string | yes | A Stellar public key. |
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Default Response | object |
+| 400 | Default Response | object |
+
+---
+
+### GET /api/v1/profile/{address}/referrals
+
+Indexed referral stats. `referralCount` matches the referral registry's `get_referral_count` and `totalEarningsStroops` matches `get_earnings`; `totalEarnings` is the same amount in XLM. `referrals` is a page of referred addresses, newest first, with the time the indexer recorded each registration.
+
+**Tags:** markets
+
+**Authentication:** none.
+
+**Parameters:**
+
+| Name | In | Type | Required | Description |
+|------|----|------|----------|-------------|
+| `page` | query | integer | no | — |
+| `limit` | query | integer | no | — |
+| `address` | path | string | yes | A Stellar public key. |
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Default Response | object |
+| 400 | Default Response | object |
+
+---
+
+### GET /api/v1/stats
+
+Platform-wide aggregate stats
+
+**Tags:** stats
+
+**Authentication:** none.
+
+**Parameters:** none.
+
+**Responses:**
+
+| Status | Description | Body |
+|--------|-------------|------|
+| 200 | Default Response | object |
+| 304 | Not modified — ETag matched | none |
 
 ---
 
@@ -515,6 +914,7 @@ request.
 | Method / path | requests | window |
 |---------------|----------|--------|
 | `GET /api/markets` | 60 | 60s |
+| `GET /api/markets/search` | 60 | 60s |
 | `GET /api/markets/:id` | 120 | 60s |
 | `POST /api/oracle/*` | 10 | 60s |
 | default (everything else) | 30 | 60s |
@@ -528,6 +928,7 @@ Read-heavy endpoints use a Redis cache-aside layer (`backend/src/cache/`):
 | `GET /api/markets` (all) | `ipredict:v1:markets:list:all:all:newest:1:20` | 30s |
 | `GET /api/markets` (active) | `ipredict:v1:markets:list:active:all:newest:1:20` | 15s |
 | `GET /api/markets/:id` | `ipredict:v1:market:42` | 30s |
+| `GET /api/markets/search` | `ipredict:v1:markets:search:<query>:1:20` | 30s |
 | `GET /api/leaderboard` | `ipredict:v1:leaderboard:points:20:0` | 60s |
 | `GET /api/stats` | `ipredict:v1:stats:global` | 60s |
 

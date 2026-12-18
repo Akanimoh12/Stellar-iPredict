@@ -111,11 +111,12 @@ function calculateOdds(totalYes: number, totalNo: number): { yesPercent: number;
 export function registerLiveMarketRoutes(
   server: FastifyInstance,
   pool?: Pool | Queryable,
-  _redis?: Redis
+  _redis?: Redis,
+  basePath = "/api",
 ): void {
   // ── GET /api/markets/live (All Markets Feed) ──────────────────────────────
   server.get(
-    "/api/markets/live",
+    `${basePath}/markets/live`,
     {
       schema: {
         summary: "Live Server-Sent Events stream for all market odds and pool updates",
@@ -177,7 +178,7 @@ export function registerLiveMarketRoutes(
 
   // ── GET /api/markets/:id/live (Single Market Feed) ────────────────────────
   server.get<{ Params: { id: string } }>(
-    "/api/markets/:id/live",
+    `${basePath}/markets/:id/live`,
     {
       schema: {
         summary: "Live Server-Sent Events stream for a specific market",

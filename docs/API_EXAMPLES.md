@@ -54,7 +54,7 @@ and Redis, and is the one to use for readiness.
 
 ## 2. Use ETags so unchanged data costs a 304
 
-Responses from `GET /api/markets`, `GET /api/leaderboard` and `GET /api/stats`
+Responses from `GET /api/v1/markets`, `GET /api/v1/leaderboard` and `GET /api/v1/stats`
 include a strong `ETag`. Send it back in `If-None-Match`. If nothing has changed,
 the server answers `304 Not Modified` with no body.
 
@@ -79,7 +79,7 @@ Things to avoid:
   304 with nothing stored to return. The client only sends it when it has a stored
   ETag.
 
-`GET /api/markets` also sends `Cache-Control: public, max-age=30` (15 seconds for
+`GET /api/v1/markets` also sends `Cache-Control: public, max-age=30` (15 seconds for
 `filter=active`). Respect that before you poll again.
 
 ## 3. List active markets
@@ -135,21 +135,21 @@ The iterator stops when any of these is true:
 ## 5. Handle rate limits
 
 Anonymous requests are limited per IP. Each route has its own budget, for example
-**60 requests per 60 seconds** for `GET /api/markets`. Responses include:
+**60 requests per 60 seconds** for `GET /api/v1/markets`. Responses include:
 
 - `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` (a Unix time)
 - on `429`, `Retry-After` (seconds)
 
 Requests that present a key listed in the server's `API_KEYS` setting (as
 `Authorization: Bearer <key>`, `Authorization: Api-Key <key>` or `X-API-Key`) get a
-higher budget, 120 per minute for `GET /api/markets`. An unrecognised token is treated
+higher budget, 120 per minute for `GET /api/v1/markets`. An unrecognised token is treated
 as anonymous, so it does not raise the limit. Ask the operator for a key.
 
 **Pattern:** on `429`, wait `Retry-After` seconds and retry a few times. Do not retry
 immediately. The client does this for you:
 
 ```js
-const { data } = await ipredict.apiGet("/api/markets", {
+const { data } = await ipredict.apiGet("/api/v1/markets", {
   baseUrl,
   query: { filter: "active" },
   maxRetries: 3, // waits Retry-After (or X-RateLimit-Reset) between attempts
@@ -165,7 +165,7 @@ can back off further.
 const players = await ipredict.listAllPlayers({ baseUrl, sort: "points", limit: 20 });
 ```
 
-`GET /api/leaderboard` uses `offset` and `limit`, with the same 10 000 offset cap. It
+`GET /api/v1/leaderboard` uses `offset` and `limit`, with the same 10 000 offset cap. It
 stops when a page is short or `offset` reaches `total`.
 
 ## 7. Handle errors
@@ -181,7 +181,7 @@ so it is the first thing support will ask for.
 
 ```js
 try {
-  await ipredict.apiGet(`/api/markets/${id}`, { baseUrl });
+  await ipredict.apiGet(`/api/v1/markets/${id}`, { baseUrl });
 } catch (err) {
   if (err instanceof ipredict.ApiError && err.status === 404) {
     // err.code === "NOT_FOUND": the market does not exist

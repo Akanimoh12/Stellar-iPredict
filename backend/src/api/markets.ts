@@ -10,6 +10,7 @@ import {
   getMarkets,
   getResolutionDelayStatus,
   getUnmappableCandidates,
+  getCategoryCounts,
   searchMarkets,
   normaliseSearchQuery,
   MARKET_SEARCH_MAX_QUERY_LENGTH,
@@ -25,6 +26,7 @@ import {
   marketsSearchKey,
   betsKey,
   oddsKey,
+  categoriesKey,
   CACHE_TTLS,
 } from "../cache/cacheKeys.js";
 import { cacheControlPublic } from "../cache/cacheControl.js";
@@ -41,6 +43,7 @@ const MARKETS_ACTIVE_TTL = CACHE_TTLS.marketsActive;
 const MARKETS_DEFAULT_TTL = CACHE_TTLS.marketsAll;
 const BETS_TTL = CACHE_TTLS.bets;
 const ODDS_TTL = CACHE_TTLS.odds;
+const CATEGORIES_TTL = CACHE_TTLS.categories;
 
 export function parsePositiveInteger(value: string): number | null {
   if (!/^\d+$/.test(value)) {
@@ -240,11 +243,12 @@ function withCancellation(
 export function createMarketsRoutes(
   app: FastifyInstance,
   db: Queryable,
-  redis?: Redis
+  redis?: Redis,
+  basePath = "/api",
 ): void {
   // ── GET /api/markets ──────────────────────────────────────────────────────
   app.get(
-    "/api/markets",
+    `${basePath}/markets`,
     {
       schema: {
         summary: "List markets with filtering, sorting and pagination",
@@ -365,7 +369,7 @@ export function createMarketsRoutes(
   // late (usually an oracle-aggregator outage). Static path — Fastify matches
   // it ahead of `/api/markets/:id`.
   app.get(
-    "/api/markets/resolution-status",
+    `${basePath}/markets/resolution-status`,
     {
       schema: {
         summary: "Whether market resolution is currently delayed",
@@ -418,7 +422,7 @@ export function createMarketsRoutes(
   // SQL would let the two drift apart silently, which is the failure this
   // endpoint exists to prevent.
   app.get(
-    "/api/markets/unmappable",
+    `${basePath}/markets/unmappable`,
     {
       schema: {
         summary: "Open markets that may be unresolvable, soonest to expire first",
@@ -468,7 +472,7 @@ export function createMarketsRoutes(
   // Keyword search over market questions. Static path — Fastify matches it
   // ahead of `/api/markets/:id`.
   app.get(
-    "/api/markets/search",
+    `${basePath}/markets/search`,
     {
       schema: {
         summary: "Search markets by keyword in the question text",
@@ -568,7 +572,7 @@ export function createMarketsRoutes(
 
   // ── GET /api/markets/:id/odds ─────────────────────────────────────────────
   app.get<{ Params: MarketParams }>(
-    "/api/markets/:id/odds",
+    `${basePath}/markets/:id/odds`,
     {
       schema: {
         summary: "Get derived odds and implied probabilities for a market",
@@ -667,7 +671,7 @@ export function createMarketsRoutes(
 
   // ── GET /api/markets/:id ──────────────────────────────────────────────────
   app.get<{ Params: MarketParams }>(
-    "/api/markets/:id",
+    `${basePath}/markets/:id`,
     {
       schema: {
         summary: "Get details of a market from its ID",
@@ -727,7 +731,7 @@ export function createMarketsRoutes(
   // Cache: betsKey(id), TTL = 30s (#113).
   // Invalidated by invalidateOnMarketResolved / invalidateOnBetPlaced.
   app.get<{ Params: MarketParams }>(
-    "/api/markets/:id/bets",
+    `${basePath}/markets/:id/bets`,
     {
       schema: {
         summary: "List bets for a market, paginated",
@@ -854,6 +858,71 @@ export function createMarketsRoutes(
 
       reply.header("Cache-Control", cacheControlPublic(BETS_TTL));
       return redis ? getOrSet(redis, key, BETS_TTL, loader) : loader();
+    },
+  );
+
+  // ── GET /api/v1/categories (#1174) ────────────────────────────────────────
+  // Lets the frontend render category filters from data instead of a
+  // hard-coded list. Counts are cached for CATEGORIES_TTL; the indexer drops
+  // the cache entry when a market is created, resolved or cancelled.
+  app.get(
+    `${basePath}/categories`,
+    {
+      schema: {
+        summary: "Market categories with open and total market counts",
+        description:
+          "Every market category with the number of open markets (not resolved, not cancelled, " +
+          "end time in the future) and the total number of indexed markets. Categories from the " +
+          "contract's category set are always listed, with zero counts when they have no markets; " +
+          "any other category found on an indexed market is appended.",
+        tags: ["markets"],
+        response: {
+          200: {
+            type: "object",
+            additionalProperties: false,
+            headers: {
+              "Cache-Control": {
+                type: "string",
+                description: `Public, max-age=${CACHE_TTLS.categories} (mirrors the server-side cache).`,
+                example: `public, max-age=${CACHE_TTLS.categories}, stale-while-revalidate=${CACHE_TTLS.categories}`,
+              },
+              ETag: { type: "string", description: "Strong ETag for conditional GET (RFC 7232)." },
+            },
+            properties: {
+              categories: {
+                type: "array",
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: {
+                    name: { type: "string" },
+                    openMarkets: { type: "number" },
+                    totalMarkets: { type: "number" },
+                  },
+                  required: ["name", "openMarkets", "totalMarkets"],
+                },
+              },
+            },
+            required: ["categories"],
+          },
+          304: { type: "null", description: "Not Modified" },
+        },
+      },
+    },
+    async (request, reply) => {
+      const loader = async () => ({ categories: await getCategoryCounts(db) });
+      const body = redis
+        ? await getOrSet(redis, categoriesKey(), CATEGORIES_TTL, loader)
+        : await loader();
+
+      const etag = computeEtag(body);
+      reply.header("ETag", etag);
+      reply.header("Cache-Control", cacheControlPublic(CATEGORIES_TTL));
+
+      if (matchesIfNoneMatch(request.headers["if-none-match"], etag)) {
+        return reply.status(304).send();
+      }
+      return reply.status(200).send(body);
     },
   );
 }

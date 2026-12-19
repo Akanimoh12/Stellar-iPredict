@@ -32,6 +32,7 @@ const SCHEMA_VERSION: u32 = 1;
 
 // Market creation bounds (#792, #793)
 const MAX_QUESTION_LEN: u32 = 200;
+const MAX_IMAGE_URL_LEN: u32 = 512; // #1135: byte cap on image_url
 const MIN_MARKET_DURATION: u64 = SECONDS_PER_HOUR;      // 1h: no markets already expired or about to close
 const MAX_MARKET_DURATION: u64 = 365 * SECONDS_PER_DAY; // 365d: bounded horizon
 
@@ -151,6 +152,8 @@ pub enum MarketError {
     QuorumNotMet       = 34,          // council votes below the configured quorum (#1160)
     InvalidQuorum      = 35,          // set_council_quorum below 1 (#1160)
     CategoryInUse      = 36,          // open markets still reference this category (#1157)
+    PendingFinalization = 37,         // claim before oracle finalization (#1132)
+    InvalidImageUrl    = 38,          // image_url not empty and not https:// or over MAX_IMAGE_URL_LEN (#1135)
 }
 
 // â”€â”€ Storage Keys â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -814,6 +817,7 @@ impl PredictionMarketContract {
         admin.require_auth();
         Self::require_not_paused(&env)?;
         if question.len() == 0 || question.len() > MAX_QUESTION_LEN { return Err(MarketError::InvalidQuestion); }
+        if !Self::is_valid_image_url(&env, &image_url) { return Err(MarketError::InvalidImageUrl); }
         if duration_secs < MIN_MARKET_DURATION || duration_secs > MAX_MARKET_DURATION {
             return Err(MarketError::InvalidDuration);
         }
@@ -938,6 +942,16 @@ impl PredictionMarketContract {
             Some(mut e) => { e.net += net; e.gross += amount; e.count += 1; e }
             None        => BetEntry { net, gross: amount, is_yes, claimed: false, count: 1 }
         };
+        if is_increase {
+            // #1131: top-up on the same side — surface delta and new total for indexers.
+            BetIncreasedEvent {
+                market_id,
+                bettor: user.clone(),
+                delta: amount,
+                new_total: new_entry.gross,
+            }
+            .publish(&env);
+        }
         env.storage().persistent().set(&bet_key, &new_entry);
         env.storage().persistent().extend_ttl(&bet_key, TTL_BUMP, TTL_HIGH);
 
@@ -1632,6 +1646,24 @@ impl PredictionMarketContract {
             .unwrap_or(0)
     }
 
+    /// Exact XLM amount `claim` would transfer to `bettor` right now (#1133).
+    /// 0 when there is nothing to claim. Cancelled markets report the
+    /// refundable gross (what `cancel_refund` would pay). Read-only: never
+    /// writes storage.
+    pub fn get_claimable(env: Env, market_id: u64, bettor: Address) -> i128 {
+        let Ok(market) = Self::load_market(&env, market_id) else { return 0; };
+        let Some(entry) = env.storage().persistent().get::<DataKey, BetEntry>(
+            &DataKey::Bet(market_id, bettor),
+        ) else {
+            return 0;
+        };
+        if market.cancelled {
+            // cancel_refund pays entry.gross; 0 once already refunded.
+            return entry.gross;
+        }
+        Self::claim_payout_amount(&entry, &market)
+    }
+
     /// Returns a paged list of markets matching the given status.
     /// `start_id`: 1-based market id to begin the search from (0 defaults to 1).
     /// `limit`: maximum number of matching markets to return (capped at 50 to bound gas).
@@ -1700,7 +1732,14 @@ impl PredictionMarketContract {
     fn execute_claim(env: &Env, user: &Address, market_id: u64) -> Result<(), MarketError> {
         let market = Self::load_market(env, market_id)?;
         if market.cancelled  { return Err(MarketError::MarketCancelled); }
-        if !market.resolved  { return Err(MarketError::MarketNotResolved); }
+        if !market.resolved  {
+            // #1132: an open challenge window / pending council ruling is a
+            // distinct failure mode from "market simply unresolved".
+            if env.storage().persistent().has(&DataKey::Submission(market_id)) {
+                return Err(MarketError::PendingFinalization);
+            }
+            return Err(MarketError::MarketNotResolved);
+        }
 
         let bet_key = DataKey::Bet(market_id, user.clone());
         let mut entry: BetEntry = env.storage().persistent().get(&bet_key)
@@ -1711,6 +1750,9 @@ impl PredictionMarketContract {
         let is_winner = entry.is_yes == market.outcome;
         let total_pool = market.total_yes + market.total_no;
         let winning_side = if market.outcome { market.total_yes } else { market.total_no };
+
+        // Shared payout math with get_claimable (#1133).
+        let payout = Self::claim_payout_amount(&entry, &market);
 
         // SECURITY: mark claimed BEFORE any external calls (checks-effects-interactions).
         entry.claimed = true;
@@ -1723,8 +1765,7 @@ impl PredictionMarketContract {
         // XLM payout: only when the winning side had bettors.
         // If winning_side == 0, the pool was swept to AccumulatedFees at resolve
         // time so the admin/fee-recipient can withdraw it via withdraw_fees().
-        if is_winner && winning_side > 0 {
-            let payout = winner_payout(entry.net, total_pool, winning_side);
+        if payout > 0 {
             token::Client::new(env, &cfg.xlm_sac).transfer(&this, user, &payout);
         }
 
@@ -1750,6 +1791,42 @@ impl PredictionMarketContract {
         );
 
         Ok(())
+    }
+
+    /// Exact XLM `execute_claim` would transfer for a resolved market (#1133).
+    /// 0 when the bet lost, is already claimed, or the market is not resolved.
+    /// Shared by `execute_claim` and the `get_claimable` view.
+    fn claim_payout_amount(entry: &BetEntry, market: &Market) -> i128 {
+        if entry.claimed || !market.resolved || market.cancelled {
+            return 0;
+        }
+        let is_winner = entry.is_yes == market.outcome;
+        if !is_winner {
+            return 0;
+        }
+        let total_pool = market.total_yes + market.total_no;
+        let winning_side = if market.outcome { market.total_yes } else { market.total_no };
+        if winning_side == 0 {
+            return 0;
+        }
+        winner_payout(entry.net, total_pool, winning_side)
+    }
+
+    /// Empty is allowed. Non-empty must be `https://` and within
+    /// `MAX_IMAGE_URL_LEN` bytes (#1135).
+    fn is_valid_image_url(env: &Env, url: &String) -> bool {
+        if url.is_empty() {
+            return true;
+        }
+        if url.len() > MAX_IMAGE_URL_LEN {
+            return false;
+        }
+        // Byte-lexicographic prefix check: strings starting with "https://"
+        // are exactly those in ["https://", "https:0") because '/' (0x2F)
+        // sorts before '0' (0x30).
+        let lo = String::from_bytes(env, b"https://");
+        let hi = String::from_bytes(env, b"https:0");
+        *url >= lo && *url < hi
     }
 
     /// Packed Config, or `NotInitialized` if `initialize` has not run (#779).

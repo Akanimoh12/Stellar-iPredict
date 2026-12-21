@@ -252,6 +252,26 @@ export function createMarketsRoutes(
   app.get(
     `${basePath}/markets`,
     {
+      preValidation: async (request, reply) => {
+        const query = request.query as Record<string, unknown>;
+        const unknownParameter = Object.keys(query).find(
+          (key) =>
+            key !== "filter" &&
+            key !== "category" &&
+            key !== "sort" &&
+            key !== "page" &&
+            key !== "limit",
+        );
+        if (unknownParameter) {
+          return reply.status(400).send({
+            error: {
+              code: "BAD_REQUEST",
+              message: `Unknown query parameter: ${unknownParameter}`,
+              requestId: request.id,
+            },
+          });
+        }
+      },
       schema: {
         summary: "List markets with filtering, sorting and pagination",
         tags: ["markets"],

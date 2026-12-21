@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
+import { Readable } from "node:stream";
 import { z } from "zod";
 
 import type { Redis } from "ioredis";
@@ -13,12 +14,120 @@ import { claimableKey, CACHE_TTLS } from "../cache/cacheKeys.js";
 import { MAX_PAGINATION_LIMIT, MAX_PAGINATION_OFFSET } from "../lib/pagination.js";
 import { badRequest } from "../lib/errors.js";
 import { INVALID_ADDRESS_MESSAGE, isValidAddress, normalizeAddress } from "../lib/address.js";
+import { stroopsToXlm, xlmToStroops } from "../lib/amount.js";
 
 const profileBetsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(MAX_PAGINATION_LIMIT).default(20),
   cursor: z.string().min(1).optional(),
 });
+
+const BETS_CSV_PAGE_SIZE = 100;
+const BETS_CSV_HEADER = [
+  "market_question",
+  "side",
+  "amount",
+  "payout",
+  "created_at",
+  "resolved_at",
+] as const;
+
+interface BetCsvRow {
+  market_id: string;
+  question: string;
+  net_amount: string;
+  gross_amount: string;
+  is_yes: boolean;
+  outcome: boolean | null;
+  cancelled: boolean;
+  resolved: boolean;
+  total_yes: string;
+  total_no: string;
+  created_at: Date;
+  resolved_at: Date | null;
+}
+
+function csvCell(value: string): string {
+  if (!/[",\r\n]/.test(value)) return value;
+  return `"${value.replaceAll('"', '""')}"`;
+}
+
+function csvLine(values: readonly string[]): string {
+  return values.map(csvCell).join(",");
+}
+
+function betPayout(row: BetCsvRow): string {
+  if (row.cancelled) {
+    return row.gross_amount;
+  }
+  if (!row.resolved || row.outcome === null) {
+    return stroopsToXlm(0n);
+  }
+
+  const yes = xlmToStroops(row.total_yes);
+  const no = xlmToStroops(row.total_no);
+  const winningSide = row.outcome ? yes : no;
+  if (row.is_yes !== row.outcome || winningSide <= 0n) {
+    return stroopsToXlm(0n);
+  }
+
+  const payout = (xlmToStroops(row.net_amount) * (yes + no)) / winningSide;
+  return stroopsToXlm(payout);
+}
+
+async function* streamBetsCsv(db: Queryable, address: string): AsyncGenerator<string> {
+  yield `${csvLine(BETS_CSV_HEADER)}\r\n`;
+
+  let offset = 0;
+  while (true) {
+    const { rows } = await db.query<BetCsvRow>(
+      `SELECT b.market_id::text AS market_id,
+              m.question,
+              b.net_amount,
+              b.gross_amount,
+              b.is_yes,
+              m.outcome,
+              m.cancelled,
+              m.resolved,
+              m.total_yes,
+              m.total_no,
+              b.created_at,
+              CASE
+                WHEN m.resolved = TRUE OR m.cancelled = TRUE
+                  THEN COALESCE(settled.created_at, m.updated_at)
+                ELSE NULL
+              END AS resolved_at
+         FROM bets b
+         JOIN markets m ON m.id = b.market_id
+         LEFT JOIN LATERAL (
+           SELECT e.created_at
+             FROM events e
+            WHERE e.market_id = m.id
+              AND e.event_type IN ('market_resolved', 'market_cancelled')
+            ORDER BY e.ledger_seq DESC
+            LIMIT 1
+         ) settled ON TRUE
+        WHERE b.bettor = $1
+        ORDER BY b.created_at DESC, b.market_id DESC
+        LIMIT $2 OFFSET $3`,
+      [address, BETS_CSV_PAGE_SIZE, offset],
+    );
+
+    for (const row of rows) {
+      yield `${csvLine([
+        row.question,
+        row.is_yes ? "YES" : "NO",
+        row.net_amount,
+        betPayout(row),
+        row.created_at.toISOString(),
+        row.resolved_at?.toISOString() ?? "",
+      ])}\r\n`;
+    }
+
+    if (rows.length < BETS_CSV_PAGE_SIZE) return;
+    offset += rows.length;
+  }
+}
 
 const badRequestResponseSchema = {
   type: "object",
@@ -336,6 +445,45 @@ export const profileRoutes: FastifyPluginAsync = async (server: FastifyInstance)
           message: "Failed to fetch user bet history",
         });
       }
+    },
+  );
+
+  server.get<{ Params: { address: string } }>(
+    "/profile/:address/bets.csv",
+    {
+      schema: {
+        summary: "Stream a user's complete bet history as CSV",
+        description:
+          "Streams every bet for a Stellar address, newest first. " +
+          "The CSV includes the market question, side, net amount, computed payout, " +
+          "bet creation time and resolution time.",
+        tags: ["markets"],
+        params: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            address: { type: "string", description: "A Stellar public key." },
+          },
+          required: ["address"],
+        },
+        response: {
+          200: {
+            type: "string",
+            description: "A streamed CSV document.",
+          },
+          400: badRequestResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      reply.header("Cache-Control", cacheControlNoStore());
+      const address = normalizeRequestAddress(request.params.address);
+
+      reply
+        .header("Content-Disposition", `attachment; filename="${address}-bets.csv"`)
+        .type("text/csv; charset=utf-8");
+
+      return reply.status(200).send(Readable.from(streamBetsCsv(db, address)));
     },
   );
 

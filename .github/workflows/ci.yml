@@ -18,6 +18,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  alertmanager-config-test:
+    name: Alertmanager configuration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Validate Alertmanager config, routing, and inhibition
+        run: bash infra/test-alertmanager.sh
+
   secret-scan:
     name: Secret scan
     runs-on: ubuntu-latest
@@ -56,28 +66,23 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
-        working-directory: frontend
         run: npm ci
 
       - name: Run lint
-        working-directory: frontend
-        run: npm run lint
+        run: npm run lint:frontend
 
       - name: Run tests
-        working-directory: frontend
-        run: npm test
+        run: npm run test:frontend
 
       - name: Build production bundle
-        working-directory: frontend
-        run: npm run build
+        run: npm run build:frontend
 
       - name: Check frontend bundle budgets
         if: matrix.node-version == 22
-        working-directory: frontend
-        run: npm run bundle:budget
+        run: npm run bundle:budget:frontend
 
       - name: Upload build artifact
         if: matrix.node-version == 22
@@ -487,9 +492,6 @@ jobs:
 
       - name: Run dependency vulnerability scan (Backend, Oracle, Indexer, DB, Frontend, Shared)
         run: |
-          # The root lockfile covers all backend workspaces; frontend is separate.
-          npm audit --audit-level=high
-          cd frontend
           npm audit --audit-level=high
 
       - name: Audit dependency licenses

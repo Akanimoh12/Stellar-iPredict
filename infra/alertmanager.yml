@@ -54,3 +54,13 @@ receivers:
         send_resolved: true
         title: '{{ template "slack.default.title" . }}'
         text: '{{ template "slack.default.text" . }}'
+
+# Suppress warning/info alerts when a critical alert is active for the same
+# service. The source critical alert must match and inhibit targets whose
+# service label is equal.
+inhibit_rules:
+  - source_matchers:
+      - severity = "critical"
+    target_matchers:
+      - severity =~ "warning|info"
+    equal: ["service"]

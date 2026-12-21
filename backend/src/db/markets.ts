@@ -2,6 +2,7 @@ import { Pool, types } from "pg";
 import { MARKET_CATEGORIES, type FilterableMarketCategory } from "@ipredict/shared";
 import type { MarketRow } from "./types.js";
 import * as poolModule from "./pool.js";
+import { decodeCursor, encodeCursor } from "../lib/pagination.js";
 
 // Ensure the pg driver returns NUMERIC as a string rather than parsing it as a lossy JS number
 types.setTypeParser(types.builtins.NUMERIC, (val: string) => val);
@@ -16,6 +17,8 @@ export type GetMarketsInput = {
   sort?: MarketSort;
   page?: number;
   limit?: number;
+  cursor?: string;
+  keyset?: boolean;
 };
 
 // Re-export for backwards compatibility
@@ -26,6 +29,7 @@ export type GetMarketsResult = {
   total: number;
   page: number;
   limit: number;
+  nextCursor?: string;
 };
 
 export type Queryable = {
@@ -171,6 +175,8 @@ export async function getMarkets(
     sort = "newest",
     page = 1,
     limit = 20,
+    cursor,
+    keyset = false,
   }: GetMarketsInput,
   db: Queryable = getDefaultDb(),
 ): Promise<GetMarketsResult> {
@@ -184,6 +190,44 @@ export async function getMarkets(
   const { whereSql, values: baseValues } = buildMarketsWhere({ filter, category, sort });
   const orderBy = buildMarketsOrderBy(sort);
   const offset = (page - 1) * limit;
+  const useKeyset = keyset || Boolean(cursor);
+
+  let cursorSql = "";
+  let cursorValues: unknown[] = [];
+  if (cursor) {
+    const payload = decodeCursor(cursor);
+    if (payload.sort !== sort || !Array.isArray(payload.values)) {
+      throw new Error("Cursor does not match the requested market sort.");
+    }
+    cursorValues = payload.values as unknown[];
+    const expectedLength = sort === "newest" || sort === "ending_soon" ? 2 : 3;
+    if (cursorValues.length !== expectedLength) {
+      throw new Error("Invalid market pagination cursor.");
+    }
+    const first = baseValues.length + 1;
+    if (sort === "newest") {
+      cursorSql = ` AND (created_at < $${first} OR (created_at = $${first} AND id < $${first + 1}))`;
+    } else if (sort === "ending_soon") {
+      cursorSql = ` AND (end_time > $${first} OR (end_time = $${first} AND id > $${first + 1}))`;
+    } else if (sort === "volume") {
+      cursorSql = ` AND ((total_yes + total_no) < $${first} OR ((total_yes + total_no) = $${first} AND (created_at < $${first + 1} OR (created_at = $${first + 1} AND id < $${first + 2}))))`;
+    } else {
+      cursorSql = ` AND (bet_count < $${first} OR (bet_count = $${first} AND (created_at < $${first + 1} OR (created_at = $${first + 1} AND id < $${first + 2}))))`;
+    }
+  }
+
+  const sourceWhere = cursor
+    ? (whereSql ? `${whereSql}${cursorSql}` : `WHERE ${cursorSql.slice(5)}`)
+    : whereSql;
+  const rowsValues = useKeyset
+    ? cursor
+      ? [...baseValues, ...cursorValues, limit]
+      : [...baseValues, limit]
+    : [...baseValues, limit, offset];
+  const limitPlaceholder = useKeyset
+    ? baseValues.length + cursorValues.length + 1
+    : baseValues.length + 1;
+  const offsetPlaceholder = baseValues.length + 2;
 
   // Fetch the page and its total row count (over the same filtered set) in a
   // single round trip using `COUNT(*) OVER ()`, rather than issuing a second
@@ -202,26 +246,38 @@ export async function getMarkets(
       ${MARKET_COLUMNS},
       COUNT(*) OVER ()::INT AS total_count
     FROM markets
-    ${whereSql}
+    ${sourceWhere}
     ORDER BY ${orderBy}
-    LIMIT $${baseValues.length + 1}
-    OFFSET $${baseValues.length + 2}
+    LIMIT $${limitPlaceholder}
+    ${useKeyset ? "" : `OFFSET $${offsetPlaceholder}`}
   `;
-
-  const rowsValues = [...baseValues, limit, offset];
 
   const { rows } = await db.query<MarketRow & { total_count: number }>(
     rowsQuery,
     rowsValues,
   );
 
-  const total = rows.length > 0 ? Number(rows[0].total_count) : await countWhenEmptyPage(whereSql, baseValues, db);
+  const total = cursor
+    ? await countWhenEmptyPage(whereSql, baseValues, db)
+    : rows.length > 0
+      ? Number(rows[0].total_count)
+      : await countWhenEmptyPage(whereSql, baseValues, db);
+
+  let nextCursor: string | undefined;
+  if (useKeyset && rows.length === limit) {
+    const last = rows[rows.length - 1];
+    if (sort === "newest") nextCursor = encodeCursor({ sort, values: [last.created_at, last.id] });
+    if (sort === "ending_soon") nextCursor = encodeCursor({ sort, values: [last.end_time, last.id] });
+    if (sort === "volume") nextCursor = encodeCursor({ sort, values: [Number(last.total_yes) + Number(last.total_no), last.created_at, last.id] });
+    if (sort === "bettors") nextCursor = encodeCursor({ sort, values: [last.bet_count, last.created_at, last.id] });
+  }
 
   return {
     rows: rows.map(({ total_count: _total_count, ...row }) => row as MarketRow),
     total,
     page,
     limit,
+    ...(nextCursor ? { nextCursor } : {}),
   };
 }
 

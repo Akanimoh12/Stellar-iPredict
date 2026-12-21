@@ -17,7 +17,7 @@ import {
   type Queryable,
   type MarketCategory,
 } from "../db/markets.js";
-import { getBetsByMarketFromDb } from "../db/bets.js";
+import { getBetsByMarketFromDb, getBetsByMarketKeyset } from "../db/bets.js";
 import { getOrSet } from "../cache/cacheAside.js";
 import { queryWithCancel, type CancellablePool } from "../db/pool.js";
 import {
@@ -97,8 +97,10 @@ const marketsQuerySchema = z
       .default("newest"),
     page: z.coerce.number().int().min(1).default(1),
     limit: z.coerce.number().int().min(1).max(MAX_PAGINATION_LIMIT).default(20),
+    cursor: z.string().min(1).optional(),
   })
-  .superRefine(({ page, limit }, ctx) => {
+  .superRefine(({ page, limit, cursor }, ctx) => {
+    if (cursor) return;
     const offset = (page - 1) * limit;
     if (offset > MAX_PAGINATION_OFFSET) {
       ctx.addIssue({
@@ -282,6 +284,10 @@ export function createMarketsRoutes(
               maximum: MAX_PAGINATION_LIMIT,
               description: `Results per page (maximum ${MAX_PAGINATION_LIMIT})`,
             },
+            cursor: {
+              type: "string",
+              description: "Opaque keyset cursor returned by a previous request.",
+            },
           },
         },
                 response: {
@@ -306,6 +312,7 @@ export function createMarketsRoutes(
               total: { type: "number" },
               page: { type: "number" },
               limit: { type: "number" },
+              nextCursor: { type: "string" },
             },
             required: ["markets", "total", "page", "limit"],
           },
@@ -328,9 +335,16 @@ export function createMarketsRoutes(
         });
       }
 
-      const { filter, category, sort, page, limit } = parsed.data;
+      const { filter, category, sort, page, limit, cursor } = parsed.data;
+      const rawQuery = request.query as { page?: unknown; cursor?: unknown };
+      const keyset = rawQuery.page === undefined && rawQuery.cursor === undefined;
 
-      const key = marketsListKey(filter, category, sort, page, limit);
+      const baseKey = marketsListKey(filter, category, sort, page, limit);
+      const key = cursor
+        ? `${baseKey}:cursor:${cursor}`
+        : keyset
+          ? `${baseKey}:keyset`
+          : baseKey;
       const ttl =
         filter === "active" ? MARKETS_ACTIVE_TTL : MARKETS_DEFAULT_TTL;
       const cancellableDb = withCancellation(
@@ -341,15 +355,16 @@ export function createMarketsRoutes(
 
             const result = redis
         ? await getOrSet(redis, key, ttl, () =>
-            getMarkets({ filter, category, sort, page, limit }, cancellableDb)
+            getMarkets({ filter, category, sort, page, limit, cursor, keyset }, cancellableDb)
           )
-        : await getMarkets({ filter, category, sort, page, limit }, cancellableDb);
+        : await getMarkets({ filter, category, sort, page, limit, cursor, keyset }, cancellableDb);
 
       const body = {
         markets: result.rows,
         total: result.total,
         page: result.page,
         limit: result.limit,
+        ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}),
       };
 
       const etag = computeEtag(body);
@@ -759,6 +774,10 @@ export function createMarketsRoutes(
               maximum: MAX_PAGINATION_LIMIT,
               description: `Results per page (maximum ${MAX_PAGINATION_LIMIT})`,
             },
+            cursor: {
+              type: "string",
+              description: "Opaque keyset cursor returned by a previous request.",
+            },
           },
         },
                 response: {
@@ -805,8 +824,9 @@ export function createMarketsRoutes(
               page: { type: "number" },
               limit: { type: "number" },
               totalPages: { type: "number" },
+              nextCursor: { type: "string" },
             },
-            required: ["bets", "total", "page", "limit", "totalPages"],
+            required: ["bets", "total", "limit"],
           },
           400: errorResponseSchema,
           404: errorResponseSchema,
@@ -819,11 +839,13 @@ export function createMarketsRoutes(
         throw badRequest("id must be a positive integer");
       }
 
-      const query = request.query as { page?: number; limit?: number };
+      const query = request.query as { page?: number; limit?: number; cursor?: string };
+      const cursor = query.cursor;
+      const keyset = query.page === undefined && cursor === undefined;
       const page = Math.max(1, query.page ?? 1);
       const limit = Math.min(MAX_PAGINATION_LIMIT, Math.max(1, query.limit ?? 50));
       const offset = (page - 1) * limit;
-      if (offset > MAX_PAGINATION_OFFSET) {
+      if (!cursor && offset > MAX_PAGINATION_OFFSET) {
         throw badRequest(
           `Requested page produces offset ${offset}, above the maximum ${MAX_PAGINATION_OFFSET}. Use cursor-based pagination for deeper results.`,
         );
@@ -853,8 +875,14 @@ export function createMarketsRoutes(
       // A single key covers page=1/limit=50 (the most common case).
       // For other pages the key includes the page/limit so they get their own
       // cache entries — still subject to the same 30s TTL.
-      const key = betsKey(id);
-      const loader = () => getBetsByMarketFromDb(id, page, limit, cancellableDb);
+      const key = cursor
+        ? `${betsKey(id)}:cursor:${cursor}`
+        : keyset
+          ? `${betsKey(id)}:keyset`
+          : betsKey(id);
+      const loader = () => cursor || keyset
+        ? getBetsByMarketKeyset(id, limit, cursor, cancellableDb)
+        : getBetsByMarketFromDb(id, page, limit, cancellableDb);
 
       reply.header("Cache-Control", cacheControlPublic(BETS_TTL));
       return redis ? getOrSet(redis, key, BETS_TTL, loader) : loader();

@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Redis } from "ioredis";
 
 import { pool } from "../db/pool.js";
-import { getBetsByBettor, getBetsByBettorPaginated, getClaimableBets } from "../db/bets.js";
+import { getBetsByBettor, getBetsByBettorPaginated, getBetsByBettorKeyset, getClaimableBets } from "../db/bets.js";
 import { getReferralStats } from "../db/referrals.js";
 import type { Queryable } from "../db/markets.js";
 import { cacheControlNoStore } from "../cache/cacheControl.js";
@@ -17,6 +17,7 @@ import { INVALID_ADDRESS_MESSAGE, isValidAddress, normalizeAddress } from "../li
 const profileBetsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(MAX_PAGINATION_LIMIT).default(20),
+  cursor: z.string().min(1).optional(),
 });
 
 const badRequestResponseSchema = {
@@ -162,7 +163,7 @@ export const profileRoutes: FastifyPluginAsync = async (server: FastifyInstance)
   );
 
   // ── GET /api/v1/profile/:address/referrals (#1173) ─────────────────────────
-  server.get<{ Params: { address: string }; Querystring: { page?: number; limit?: number } }>(
+  server.get<{ Params: { address: string }; Querystring: { page?: number; limit?: number; cursor?: string } }>(
     "/profile/:address/referrals",
     {
       schema: {
@@ -185,6 +186,7 @@ export const profileRoutes: FastifyPluginAsync = async (server: FastifyInstance)
           properties: {
             page: { type: "integer", minimum: 1, default: 1 },
             limit: { type: "integer", minimum: 1, maximum: MAX_PAGINATION_LIMIT, default: 20 },
+            cursor: { type: "string", description: "Opaque keyset cursor returned by a previous request." },
           },
         },
         response: {
@@ -295,8 +297,9 @@ export const profileRoutes: FastifyPluginAsync = async (server: FastifyInstance)
               page: { type: "number" },
               limit: { type: "number" },
               totalPages: { type: "number" },
+              nextCursor: { type: "string" },
             },
-            required: ["bets", "total", "page", "limit", "totalPages"],
+            required: ["bets", "total", "limit"],
           },
           400: badRequestResponseSchema,
         },
@@ -311,16 +314,20 @@ export const profileRoutes: FastifyPluginAsync = async (server: FastifyInstance)
       if (!parsedQuery.success) {
         throw badRequest("Invalid pagination parameters");
       }
-      const { page, limit } = parsedQuery.data;
+      const { page, limit, cursor } = parsedQuery.data;
+      const rawQuery = request.query as { page?: unknown; cursor?: unknown };
+      const keyset = rawQuery.page === undefined && rawQuery.cursor === undefined;
       const offset = (page - 1) * limit;
-      if (offset > MAX_PAGINATION_OFFSET) {
+      if (!cursor && !keyset && offset > MAX_PAGINATION_OFFSET) {
         throw badRequest(
           `Requested page produces offset ${offset}, above the maximum ${MAX_PAGINATION_OFFSET}.`,
         );
       }
 
       try {
-        const result = await getBetsByBettorPaginated(pool, normalizedAddress, page, limit);
+        const result = cursor || keyset
+          ? await getBetsByBettorKeyset(pool, normalizedAddress, limit, cursor)
+          : await getBetsByBettorPaginated(pool, normalizedAddress, page, limit);
         return reply.status(200).send(result);
       } catch (error) {
         server.log.error(error);

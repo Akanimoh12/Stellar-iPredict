@@ -244,6 +244,19 @@ describe("request correlation id over HTTP", () => {
     expect(res.headers[REQUEST_ID_HEADER]).toMatch(UUID_PATTERN);
   });
 
+  it("replaces an overly long caller-supplied id", async () => {
+    server = buildTestApp();
+
+    const res = await server.inject({
+      method: "GET",
+      url: "/healthz",
+      headers: { [REQUEST_ID_HEADER]: "x".repeat(MAX_REQUEST_ID_LENGTH + 1) },
+    });
+
+    expect(res.headers[REQUEST_ID_HEADER]).not.toBe("x".repeat(MAX_REQUEST_ID_LENGTH + 1));
+    expect(res.headers[REQUEST_ID_HEADER]).toMatch(UUID_PATTERN);
+  });
+
   it("gives concurrent requests distinct ids", async () => {
     server = buildTestApp();
 
@@ -257,6 +270,31 @@ describe("request correlation id over HTTP", () => {
 });
 
 describe("structured access logging over HTTP", () => {
+  it("echoes a caller request id and includes it in the request completion log", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const stream = {
+      write(line: string) {
+        lines.push(JSON.parse(line) as Record<string, unknown>);
+      },
+    };
+
+    server = buildTestApp({ logger: { level: "info", stream } });
+    const requestId = "acceptance-request-1176";
+
+    const res = await server.inject({
+      method: "GET",
+      url: "/healthz",
+      headers: { [REQUEST_ID_HEADER]: requestId },
+    });
+
+    expect(res.headers[REQUEST_ID_HEADER]).toBe(requestId);
+    expect(lines).toContainEqual(expect.objectContaining({
+      msg: "request completed",
+      requestId,
+      reqId: requestId,
+    }));
+  });
+
   it("emits exactly one structured log line per request with all required fields", async () => {
     const lines: Record<string, unknown>[] = [];
     const stream = {

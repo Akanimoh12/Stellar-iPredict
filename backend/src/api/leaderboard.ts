@@ -16,7 +16,7 @@ const leaderboardQuerySchema = z.object({
   ).default(0),
   limit: z.coerce.number().int().min(1).max(MAX_PAGINATION_LIMIT).default(20),
   sort: z.enum(["points", "bets"]).default("points"),
-});
+}).strict();
 
 // TTL in seconds — sourced from CACHE_TTLS so the header and Redis TTL
 // never drift apart (#480).
@@ -84,6 +84,19 @@ export function registerLeaderboardRoutes(
     `${basePath}/leaderboard`,
     {
       attachValidation: true,
+      preValidation: async (request, reply) => {
+        const query = request.query as Record<string, unknown>;
+        const unknownParameter = Object.keys(query).find(
+          (key) => key !== "offset" && key !== "limit" && key !== "sort",
+        );
+        if (unknownParameter) {
+          return reply.status(400).send({
+            code: "BAD_REQUEST",
+            message: `Unknown query parameter: ${unknownParameter}`,
+            issues: [],
+          });
+        }
+      },
       schema: {
         summary: "Leaderboard rankings",
         description:
@@ -92,6 +105,7 @@ export function registerLeaderboardRoutes(
         tags: ["leaderboard"],
         querystring: {
           type: "object",
+          additionalProperties: false,
           properties: {
             offset: { type: "integer", minimum: 0, description: `Pagination offset (maximum ${MAX_PAGINATION_OFFSET}; use cursor-based pagination for deeper results)` },
             limit: { type: "integer", minimum: 1, maximum: MAX_PAGINATION_LIMIT, description: `Page size (maximum ${MAX_PAGINATION_LIMIT})` },
@@ -133,9 +147,15 @@ export function registerLeaderboardRoutes(
       const parsed = leaderboardQuerySchema.safeParse(request.query);
 
       if (!parsed.success) {
+        const unknownIssue = parsed.error.issues.find(
+          (issue) => issue.code === "unrecognized_keys",
+        );
+        const unknownParameter = unknownIssue?.keys[0];
         return reply.status(400).send({
           code: "BAD_REQUEST",
-          message: "Invalid leaderboard query parameters",
+          message: unknownParameter
+            ? `Unknown query parameter: ${unknownParameter}`
+            : "Invalid leaderboard query parameters",
           issues: parsed.error.issues,
         });
       }

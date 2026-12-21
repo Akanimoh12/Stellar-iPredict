@@ -98,6 +98,7 @@ const marketsQuerySchema = z
     page: z.coerce.number().int().min(1).default(1),
     limit: z.coerce.number().int().min(1).max(MAX_PAGINATION_LIMIT).default(20),
   })
+  .strict()
   .superRefine(({ page, limit }, ctx) => {
     const offset = (page - 1) * limit;
     if (offset > MAX_PAGINATION_OFFSET) {
@@ -250,6 +251,26 @@ export function createMarketsRoutes(
   app.get(
     `${basePath}/markets`,
     {
+      preValidation: async (request, reply) => {
+        const query = request.query as Record<string, unknown>;
+        const unknownParameter = Object.keys(query).find(
+          (key) =>
+            key !== "filter" &&
+            key !== "category" &&
+            key !== "sort" &&
+            key !== "page" &&
+            key !== "limit",
+        );
+        if (unknownParameter) {
+          return reply.status(400).send({
+            error: {
+              code: "BAD_REQUEST",
+              message: `Unknown query parameter: ${unknownParameter}`,
+              requestId: request.id,
+            },
+          });
+        }
+      },
       schema: {
         summary: "List markets with filtering, sorting and pagination",
         tags: ["markets"],

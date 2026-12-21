@@ -526,7 +526,20 @@ export const profileRoutes: FastifyPluginAsync = async (server: FastifyInstance)
             properties: {
               bets: {
                 type: "array",
-                items: { type: "object", additionalProperties: true },
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: {
+                    market_id: { type: ["number", "string"] },
+                    bettor: { type: "string" },
+                    net_amount: { type: "string" },
+                    gross_amount: { type: "string" },
+                    is_yes: { type: "boolean" },
+                    claimed: { type: "boolean" },
+                    created_at: { type: "string" },
+                  },
+                  required: ["market_id", "bettor", "net_amount", "gross_amount", "is_yes", "claimed", "created_at"],
+                },
               },
               points: { type: "string" },
               won_bets: { type: "number" },

@@ -24,14 +24,19 @@ afterEach(async () => {
   server = undefined;
 });
 
-function buildTestApp(options: { logger?: FastifyServerOptions["logger"] } = {}): FastifyInstance {
+function buildTestApp(options: {
+  logger?: FastifyServerOptions["logger"];
+  slowRequestThresholdMs?: number;
+} = {}): FastifyInstance {
   const app = Fastify({
     logger: options.logger ?? createLoggerOptions(),
     genReqId,
     disableRequestLogging: true,
   });
 
-  registerRequestLogging(app);
+  registerRequestLogging(app, {
+    slowRequestThresholdMs: options.slowRequestThresholdMs,
+  });
 
   app.get("/healthz", async () => ({ status: "ok" }));
   app.get("/api/markets/:id", async (request) => {
@@ -43,6 +48,10 @@ function buildTestApp(options: { logger?: FastifyServerOptions["logger"] } = {})
   });
   app.post("/submit", async (request, reply) => {
     reply.status(200).send({ received: request.body });
+  });
+  app.get("/slow", async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    return { status: "slow" };
   });
 
   return app;

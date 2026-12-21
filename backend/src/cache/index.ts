@@ -78,7 +78,7 @@ export {
   type NegativeCacheCounts,
   type NegativeCacheStatsSnapshot,
 } from "./negativeCache.js";
-export { getOrSet, withSingleFlight } from "./cacheAside.js";
+export { getOrSet, warmCacheKey, withSingleFlight } from "./cacheAside.js";
 export {
   CACHE_NAMESPACES,
   computeHitRate,

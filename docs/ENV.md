@@ -58,11 +58,13 @@ Deployed Soroban contract addresses (C... format) from deployment manifests (`de
 |---|---|---|---|
 | `PORT` | Optional | `4000` | Port for the HTTP API server to listen on. |
 | `HOST` | Optional | `0.0.0.0` | Host interface to bind HTTP server to. |
-| `CORS_ORIGINS` | **Yes** | Localhost only | Comma-separated list of allowed browser origins (no wildcards allowed when credentials enabled). |
+| `CORS_ORIGINS` | **Yes** | Localhost only | Comma-separated list of allowed browser origins (wildcard entries are rejected during startup validation). |
+| `CORS_CREDENTIALS` | Optional | `false` | Enables credentialed CORS. Wildcard origins are rejected during startup validation. |
 | `TRUSTED_PROXIES` | Optional | `127.0.0.1/32,::1/128` | Comma-separated CIDR ranges of reverse proxies allowed for `X-Forwarded-For` resolution. |
 | `BODY_LIMIT_BYTES` | Optional | `16384` (16 KiB) | Global maximum request payload size in bytes (returns 413 if exceeded). |
 | `REQUEST_TIMEOUT_MS` | Optional | `30000` (30s) | Server-side request processing timeout in milliseconds. |
 | `CONNECTION_TIMEOUT_MS` | Optional | `10000` (10s) | Socket connection timeout in milliseconds. |
+| `SLOW_REQUEST_THRESHOLD_MS` | Optional | `1000` (1s) | Requests at or above this duration emit a structured warn log with route, status, duration, and request ID. |
 | `OPENAPI_PUBLIC` | Optional | `true` outside production, `false` in production | Serve the OpenAPI spec at `/api/docs`. Internal routes are never included. See [SECURITY_BACKEND.md](SECURITY_BACKEND.md#api-surface-hardening). |
 
 ### Database Pool Tuning

@@ -94,6 +94,10 @@ export interface PaginatedResponse<T> {
   total: number;
   limit: number;
   offset: number;
+  /** URL for the next page, omitted on the last page or when no context is given. */
+  nextUrl?: string;
+  /** URL for the previous page, omitted on the first page or when no context is given. */
+  prevUrl?: string;
 }
 
 /**
@@ -132,19 +136,90 @@ export function parsePagination(
 }
 
 /**
+ * Builds a page URL by cloning the request's query parameters and overriding
+ * only `limit` and `offset`, so all filters are preserved.
+ */
+function buildPageUrl(
+  context: PaginationLinkContext,
+  limit: number,
+  offset: number
+): string {
+  const search = new URLSearchParams();
+
+  const source = context.query ?? {};
+  for (const [key, value] of Object.entries(source)) {
+    if (key === 'limit' || key === 'offset') continue;
+    if (value === undefined || value === null) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item !== undefined && item !== null) {
+          search.append(key, String(item));
+        }
+      }
+    } else {
+      search.append(key, String(value));
+    }
+  }
+
+  search.set('limit', String(limit));
+  search.set('offset', String(offset));
+
+  const queryString = search.toString();
+  return queryString ? `${context.path}?${queryString}` : context.path;
+}
+
+/**
  * Constructs a standard paginated response envelope.
+ *
+ * When `context` is provided, `nextUrl` and `prevUrl` are added to the body.
+ * `nextUrl` is omitted on the last page (`offset + limit >= total`) and
+ * `prevUrl` is omitted on the first page (`offset === 0`).
  */
 export function paginatedResponse<T>(
   data: T[],
   total: number,
-  params: PaginationParams
+  params: PaginationParams,
+  context?: PaginationLinkContext
 ): PaginatedResponse<T> {
-  return {
+  const response: PaginatedResponse<T> = {
     data,
     total,
     limit: params.limit,
     offset: params.offset,
   };
+
+  if (context) {
+    if (params.offset + params.limit < total) {
+      response.nextUrl = buildPageUrl(
+        context,
+        params.limit,
+        params.offset + params.limit
+      );
+    }
+    if (params.offset > 0) {
+      response.prevUrl = buildPageUrl(
+        context,
+        params.limit,
+        Math.max(0, params.offset - params.limit)
+      );
+    }
+  }
+
+  return response;
+}
+
+/**
+ * Formats pagination URLs into an RFC 5988 `Link` header value, e.g.
+ * `<https://example.com/api/items?limit=20&offset=20>; rel="next"`.
+ * Returns `undefined` when there are no links to include.
+ */
+export function buildLinkHeader(
+  links: { nextUrl?: string; prevUrl?: string }
+): string | undefined {
+  const parts: string[] = [];
+  if (links.nextUrl) parts.push(`<${links.nextUrl}>; rel="next"`);
+  if (links.prevUrl) parts.push(`<${links.prevUrl}>; rel="prev"`);
+  return parts.length > 0 ? parts.join(', ') : undefined;
 }
 
 // Backward-compatible aliases for existing imports.

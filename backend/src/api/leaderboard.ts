@@ -4,7 +4,7 @@ import type { Redis } from "ioredis";
 import { z } from "zod";
 import { getLeaderboard, getLeaderboardTotal } from "../db/leaderboard.js";
 import { getOrSet } from "../cache/cacheAside.js";
-import { cacheKey, CACHE_TTLS } from "../cache/cacheKeys.js";
+import { cacheKey, CACHE_TTLS, leaderboardKey } from "../cache/cacheKeys.js";
 import { cacheControlPublic } from "../cache/cacheControl.js";
 import { MAX_PAGINATION_LIMIT, MAX_PAGINATION_OFFSET } from "../lib/pagination.js";
 import { computeEtag, matchesIfNoneMatch } from "../lib/etag.js";
@@ -161,7 +161,10 @@ export function registerLeaderboardRoutes(
       }
 
       const { offset, limit, sort } = parsed.data;
-      const key = leaderboardQueryKey(offset, limit, sort);
+      const key =
+        offset === 0 && limit === 20 && sort === "points"
+          ? leaderboardKey()
+          : leaderboardQueryKey(offset, limit, sort);
 
       const loader = () =>
         Promise.all([

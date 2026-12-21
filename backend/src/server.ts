@@ -22,8 +22,11 @@ import {
   createLoggerOptions,
   genReqId,
   registerRequestLogging,
+  resolveSlowRequestThresholdMs,
 } from "./lib/log.js";
 import { config } from "./config/index.js";
+import { pingDb, withHealthTimeout } from "./db/health.js";
+import { pingRedis } from "./db/redis.js";
 
 import { createMarketsRoutes } from "./api/markets.js";
 import { registerLiveMarketRoutes, broadcastMarketUpdate } from "./api/live.js";
@@ -138,6 +141,8 @@ export interface BuildServerOptions {
   connectionTimeout?: number;
   /** Request timeout in milliseconds. Defaults to 30s (issue #474). */
   requestTimeout?: number;
+  /** Slow-request warning threshold in milliseconds. Defaults to 1000ms. */
+  slowRequestThresholdMs?: number;
   /** Serve the OpenAPI spec at /api/docs. Defaults to `config.OPENAPI_PUBLIC` (#603). */
   exposeDocs?: boolean;
 }
@@ -166,7 +171,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
   // primary, so passing it is safe in every environment.
   const readDatabasePool = options.readPool ?? databasePool;
   const redis = options.redis;
-  const corsCredentials = options.corsCredentials ?? false;
+  const corsCredentials = options.corsCredentials ?? config.CORS_CREDENTIALS;
   const allowedOrigins =
     options.corsOrigins ?? parseCorsOrigins(process.env.CORS_ORIGINS, { credentials: corsCredentials });
 
@@ -216,7 +221,10 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
   });
   server.decorate("registeredRoutes", registeredRoutes);
 
-  registerRequestLogging(server);
+  registerRequestLogging(server, {
+    slowRequestThresholdMs:
+      options.slowRequestThresholdMs ?? resolveSlowRequestThresholdMs(),
+  });
   registerMetricsHook(server);
   // The one route deliberately registered ahead of CORS and the not-found
   // handler: an unauthorized scrape must get the same 404 as an unknown path,
@@ -548,6 +556,21 @@ export async function startServer(config: ServerConfig): Promise<FastifyInstance
   verifyDeployedWasm(server.log).catch((error) =>
     server.log.warn({ error }, "contract wasm hash could not be verified"),
   );
+
+  const [dbReady, redisReady] = await Promise.all([
+    withHealthTimeout(pingDb()),
+    withHealthTimeout(pingRedis()),
+  ]);
+  if (dbReady.ok && redisReady.ok) {
+    void import("./startup.js").then(({ warmCriticalCache }) =>
+      warmCriticalCache({ pool, redis, logger: server.log }),
+    );
+  } else {
+    server.log.warn(
+      { db: dbReady, redis: redisReady },
+      "Critical cache warming skipped because readiness checks failed",
+    );
+  }
 
   return server;
 }

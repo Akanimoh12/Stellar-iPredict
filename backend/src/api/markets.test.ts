@@ -338,6 +338,20 @@ describe("GET /api/markets - category parameter", () => {
     expect(queryMock).not.toHaveBeenCalled();
   });
 
+  it("rejects typoed query parameters and names the unknown parameter", async () => {
+    const queryMock = vi.fn();
+    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+
+    const response = await server.inject({
+      method: "GET",
+      url: "/api/markets?catgory=sports",
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.message).toContain("catgory");
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+
   it("rejects invalid category with 400 error", async () => {
     const queryMock = vi.fn();
     const server = await buildTestServer({ query: queryMock as Queryable["query"] });

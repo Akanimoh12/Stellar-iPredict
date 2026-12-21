@@ -166,7 +166,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
   // primary, so passing it is safe in every environment.
   const readDatabasePool = options.readPool ?? databasePool;
   const redis = options.redis;
-  const corsCredentials = options.corsCredentials ?? false;
+  const corsCredentials = options.corsCredentials ?? config.CORS_CREDENTIALS;
   const allowedOrigins =
     options.corsOrigins ?? parseCorsOrigins(process.env.CORS_ORIGINS, { credentials: corsCredentials });
 

@@ -48,6 +48,7 @@ export const envSchema = z.object({
     .string()
     .optional()
     .transform((v) => parseCorsOrigins(v)),
+  CORS_CREDENTIALS: optionalBool.default(false),
   REDIS_URL: z.string().optional().default("redis://localhost:6379"),
   NODE_ENV: z
     .enum(["development", "test", "production"])

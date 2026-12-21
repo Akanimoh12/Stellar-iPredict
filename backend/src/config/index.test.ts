@@ -17,6 +17,14 @@ describe("envSchema configuration validation", () => {
     }
   });
 
+  it("parses credentialed CORS configuration and defaults it to false", () => {
+    const defaults = envSchema.safeParse(validBaseEnv);
+    expect(defaults.success && defaults.data.CORS_CREDENTIALS).toBe(false);
+
+    const enabled = envSchema.safeParse({ ...validBaseEnv, CORS_CREDENTIALS: "true" });
+    expect(enabled.success && enabled.data.CORS_CREDENTIALS).toBe(true);
+  });
+
   it("fails fast when ORACLE_API_KEY is missing", () => {
     const env = {
       DATABASE_URL: "postgres://localhost:5432/ipredict_test",

@@ -1,4 +1,5 @@
 import React from "react";
+import { t } from "@/i18n";
 
 interface OddsBarProps {
   yesPercent: number;
@@ -17,21 +18,26 @@ export default function OddsBar({
   const noBets = yesPercent === 50 && noPercent === 50;
 
   return (
-    <div className="w-full">
+    <div
+      className="w-full"
+      role="img"
+      aria-label={t.markets.oddsLabel(yesPercent, noPercent)}
+    >
       {/* Labels above the bar */}
       {showLabels && (
         <div className="flex items-center justify-between mb-1.5">
           <span className="text-xs font-medium text-accent-green">
-            YES {yesPercent}%
+            {t.common.yes} {yesPercent}%
           </span>
           <span className="text-xs font-medium text-accent-red">
-            NO {noPercent}%
+            {t.common.no} {noPercent}%
           </span>
         </div>
       )}
 
       {/* Bar */}
       <div
+        aria-hidden="true"
         className={`w-full ${heightClass} rounded-full overflow-hidden flex ${
           noBets ? "bg-slate-700" : "bg-surface-hover"
         }`}

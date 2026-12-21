@@ -1,6 +1,7 @@
 import { Pool, types } from "pg";
-import type { FilterableMarketCategory } from "@ipredict/shared";
+import { MARKET_CATEGORIES, type FilterableMarketCategory } from "@ipredict/shared";
 import type { MarketRow } from "./types.js";
+import * as poolModule from "./pool.js";
 
 // Ensure the pg driver returns NUMERIC as a string rather than parsing it as a lossy JS number
 types.setTypeParser(types.builtins.NUMERIC, (val: string) => val);
@@ -31,15 +32,31 @@ export type Queryable = {
   query<T>(text: string, values?: unknown[]): Promise<{ rows: T[] }>;
 };
 
-let pool: Pool | undefined;
+let fallbackPool: Pool | undefined;
 
+/**
+ * Default executor for market reads.
+ *
+ * Market listings/details are tolerant of slight staleness, so they use the
+ * read pool: the replica when one is configured and healthy, otherwise the
+ * primary (unchanged behaviour for existing deployments). The namespace
+ * access keeps this module loadable by tests that mock `db/pool.js` with only
+ * the primary pool.
+ */
 function getDefaultDb(): Queryable {
+  const readPool = (poolModule as { readPool?: Queryable }).readPool;
+  if (readPool) {
+    return readPool;
+  }
+
+  // Fallback for partial mocks and for callers that use this module without
+  // the shared pool. Production always takes the branch above.
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
     throw new Error("DATABASE_URL is required");
   }
-  pool ??= new Pool({ connectionString });
-  return pool;
+  fallbackPool ??= new Pool({ connectionString });
+  return fallbackPool;
 }
 
 const MARKET_COLUMNS = `
@@ -59,27 +76,92 @@ const MARKET_COLUMNS = `
   updated_at
 `;
 
+/**
+ * Sort expressions, each ending in a unique `id` tiebreaker.
+ *
+ * The tiebreaker is load-bearing for pagination, not cosmetic: without a
+ * trailing unique term, rows that tie on the sort key have an order Postgres
+ * does not guarantee, so two page requests reading the same snapshot can
+ * disagree about which rows fall inside each LIMIT/OFFSET window — surfacing
+ * as a row repeated across pages or skipped between them. `id` is unique and
+ * immutable, which makes every sort a total order.
+ */
 const ORDER_BY: Record<MarketSort, string> = {
-  newest: "created_at DESC",
-  volume: "(total_yes + total_no) DESC, created_at DESC",
-  ending_soon: "end_time ASC",
-  bettors: "bet_count DESC, created_at DESC",
+  newest: "created_at DESC, id DESC",
+  volume: "(total_yes + total_no) DESC, created_at DESC, id DESC",
+  ending_soon: "end_time ASC, id ASC",
+  bettors: "bet_count DESC, created_at DESC, id DESC",
 };
 
-function buildFilterClause(filter: MarketFilter): string {
-  switch (filter) {
-    case "active":
-      return "resolved = false AND cancelled = false AND end_time > EXTRACT(EPOCH FROM NOW())::BIGINT";
-    case "resolved":
-      return "resolved = true";
-    case "ended":
-      return "resolved = false AND cancelled = false AND end_time <= EXTRACT(EPOCH FROM NOW())::BIGINT";
-    case "cancelled":
-      return "cancelled = true";
-    case "all":
-    default:
-      return "";
+const ACTIVE_CLAUSE =
+  "resolved = false AND cancelled = false AND end_time > EXTRACT(EPOCH FROM NOW())::BIGINT";
+
+const FILTER_CLAUSES: Record<MarketFilter, string> = {
+  active: ACTIVE_CLAUSE,
+  resolved: "resolved = true",
+  ended:
+    "resolved = false AND cancelled = false AND end_time <= EXTRACT(EPOCH FROM NOW())::BIGINT",
+  cancelled: "cancelled = true",
+  all: "",
+};
+
+/**
+ * Looks `key` up in a fixed allowlist table, rejecting anything that is not
+ * one of its own keys. Own-property lookup matters: a value such as
+ * `constructor` or `__proto__` would otherwise resolve to an
+ * `Object.prototype` member and reach the SQL text.
+ */
+function allowlisted<T>(table: Record<string, T>, key: string, name: string): T {
+  if (!Object.hasOwn(table, key)) {
+    throw new Error(`unsupported ${name}: ${key}`);
   }
+  return table[key];
+}
+
+/**
+ * The ORDER BY expression for `sort`. Only the fixed `ORDER_BY` text ever
+ * reaches SQL, so the sort value is checked here, at construction, rather than
+ * relying on the API layer's zod enum to have run first.
+ */
+export function buildMarketsOrderBy(sort: MarketSort): string {
+  return allowlisted(ORDER_BY, sort, "sort");
+}
+
+/**
+ * Builds the WHERE clause and its bind values. Every user-supplied value is a
+ * `$n` placeholder, and the numbering is derived from the bind values pushed so
+ * far, so `LIMIT`/`OFFSET` placed after it can take `values.length + 1` and
+ * `+ 2` without a separate counter.
+ */
+export function buildMarketsWhere({
+  filter,
+  category,
+  sort,
+}: Required<Pick<GetMarketsInput, "filter" | "sort">> & Pick<GetMarketsInput, "category">): {
+  whereSql: string;
+  values: unknown[];
+} {
+  const filterClause = allowlisted(FILTER_CLAUSES, filter, "filter");
+  allowlisted(ORDER_BY, sort, "sort");
+
+  const values: unknown[] = [];
+  const conditions: string[] = [];
+
+  if (category) {
+    values.push(category);
+    conditions.push(`category = $${values.length}`);
+  }
+
+  if (filterClause) {
+    conditions.push(filterClause);
+  }
+
+  if (sort === "ending_soon") {
+    conditions.push(ACTIVE_CLAUSE);
+  }
+
+  const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  return { whereSql, values };
 }
 
 export async function getMarkets(
@@ -99,27 +181,8 @@ export async function getMarkets(
     throw new Error("limit must be a positive integer");
   }
 
-  const baseValues: unknown[] = [];
-  const whereConditions: string[] = [];
-
-  if (category) {
-    baseValues.push(category);
-    whereConditions.push(`category = $${baseValues.length}`);
-  }
-
-  const filterClause = buildFilterClause(filter);
-  if (filterClause) {
-    whereConditions.push(filterClause);
-  }
-
-  if (sort === "ending_soon") {
-    whereConditions.push(
-      "resolved = false AND cancelled = false AND end_time > EXTRACT(EPOCH FROM NOW())::BIGINT",
-    );
-  }
-
-  const whereSql =
-    whereConditions.length > 0 ? `WHERE ${whereConditions.join(" AND ")}` : "";
+  const { whereSql, values: baseValues } = buildMarketsWhere({ filter, category, sort });
+  const orderBy = buildMarketsOrderBy(sort);
   const offset = (page - 1) * limit;
 
   // Fetch the page and its total row count (over the same filtered set) in a
@@ -140,7 +203,7 @@ export async function getMarkets(
       COUNT(*) OVER ()::INT AS total_count
     FROM markets
     ${whereSql}
-    ORDER BY ${ORDER_BY[sort]}
+    ORDER BY ${orderBy}
     LIMIT $${baseValues.length + 1}
     OFFSET $${baseValues.length + 2}
   `;
@@ -278,4 +341,187 @@ export async function getResolutionDelayStatus(
     graceSeconds,
     checkedAt: new Date(nowSeconds * 1000).toISOString(),
   };
+}
+
+// ── Unmappable-market sweep (issue #745) ─────────────────────────────────────
+//
+// A market whose question no adapter can map is unresolvable by construction.
+// Today that is discovered at expiry, when resolution is already urgent. The
+// backend cannot run the oracle's mappability rules, so what it can do is
+// hand out the *candidate set* — open markets, soonest to expire first — and
+// let the oracle classify it. Splitting it this way keeps the category rules
+// in one place instead of duplicating an adapter list into SQL.
+
+/** A market the sweep should classify. Carries no symbol — the DB has none. */
+export type UnmappableCandidate = {
+  id: string;
+  question: string;
+  /** Stored category, e.g. "Crypto". Adapters use the lowercase form. */
+  category: string;
+  end_time: string;
+};
+
+export type UnmappableCandidateResult = {
+  candidates: UnmappableCandidate[];
+  /** Markets within `withinSeconds` of expiry, plus `includePastExpiry` ones. */
+  checked: number;
+  windowSeconds: number;
+  includePastExpiry: boolean;
+  checkedAt: string;
+};
+
+export async function getUnmappableCandidates(
+  db: Queryable = getDefaultDb(),
+  opts: {
+    withinSeconds?: number;
+    limit?: number;
+    includePastExpiry?: boolean;
+    now?: number;
+  } = {},
+): Promise<UnmappableCandidateResult> {
+  const withinSeconds = opts.withinSeconds ?? Number(process.env.UNMAPPABLE_SWEEP_WINDOW_SECONDS ?? 30 * 24 * 3600);
+  const limit = opts.limit ?? Number(process.env.UNMAPPABLE_SWEEP_LIMIT ?? 100);
+  const includePastExpiry = opts.includePastExpiry ?? true;
+  const nowSeconds = Math.floor((opts.now ?? Date.now()) / 1000);
+  const cutoff = nowSeconds + withinSeconds;
+
+  // `end_time` is a past deadline for markets that expired but have not been
+  // resolved. Those are the most urgent of all, so they lead the list.
+  const { rows } = await db.query<UnmappableCandidate>(
+    `SELECT id::TEXT, question, category, end_time::TEXT
+       FROM markets
+      WHERE resolved = false
+        AND cancelled = false
+        AND ($1 OR end_time <= $2)
+      ORDER BY end_time ASC
+      LIMIT $3`,
+    [includePastExpiry, cutoff, limit],
+  );
+
+  return {
+    candidates: rows,
+    checked: rows.length,
+    windowSeconds: withinSeconds,
+    includePastExpiry,
+    checkedAt: new Date(nowSeconds * 1000).toISOString(),
+  };
+}
+
+// ── Full-text search over market questions (issue #1169) ─────────────────────
+//
+// Users can filter markets by category and status but not by keyword, so
+// finding one question out of thousands means scrolling. Search runs against
+// the generated `search_vector` column (migration 0032) through a GIN index,
+// ranked with `ts_rank` so the closest textual match leads the page.
+
+/** Maximum accepted length, in characters, of a search query. */
+export const MARKET_SEARCH_MAX_QUERY_LENGTH = 100;
+
+/** Hard cap on results per search, matched to MAX_PAGINATION_LIMIT. */
+export const MARKET_SEARCH_MAX_LIMIT = 100;
+
+export type MarketSearchInput = {
+  query: string;
+  page?: number;
+  limit?: number;
+};
+
+export type MarketSearchResult = GetMarketsResult;
+
+/**
+ * Normalises raw user input into a bounded, single-line query string:
+ * trimmed, whitespace-collapsed, and capped at
+ * {@link MARKET_SEARCH_MAX_QUERY_LENGTH} characters. Returns `null` when
+ * nothing searchable remains.
+ */
+export function normaliseSearchQuery(raw: string): string | null {
+  const collapsed = raw.replace(/\s+/g, " ").trim();
+  if (!collapsed) return null;
+  return collapsed.slice(0, MARKET_SEARCH_MAX_QUERY_LENGTH);
+}
+
+export async function searchMarkets(
+  { query, page = 1, limit = 20 }: MarketSearchInput,
+  db: Queryable = getDefaultDb(),
+): Promise<MarketSearchResult> {
+  const normalised = normaliseSearchQuery(query) ?? "";
+  if (!Number.isInteger(page) || page < 1) {
+    throw new Error("page must be a positive integer");
+  }
+  if (!Number.isInteger(limit) || limit < 1) {
+    throw new Error("limit must be a positive integer");
+  }
+
+  // `plainto_tsquery` builds a safe tsquery from plain text — operators in
+  // the input are treated as literals, never as tsquery syntax — so the
+  // sanitised query goes straight into the parameterised call.
+  const { rows } = await db.query<MarketRow & { total_count: number }>(
+    `SELECT
+       ${MARKET_COLUMNS},
+       COUNT(*) OVER ()::INT AS total_count
+     FROM markets
+     WHERE search_vector @@ plainto_tsquery('english', $1)
+     ORDER BY ts_rank(search_vector, plainto_tsquery('english', $1)) DESC,
+              created_at DESC,
+              id DESC
+     LIMIT $2 OFFSET $3`,
+    [normalised, Math.min(limit, MARKET_SEARCH_MAX_LIMIT), (page - 1) * limit],
+  );
+
+  const total = rows.length > 0 ? Number(rows[0].total_count) : 0;
+  return {
+    rows: rows.map(({ total_count: _total_count, ...row }) => row as MarketRow),
+    total,
+    page,
+    limit,
+  };
+}
+
+// ── Categories (#1174) ──────────────────────────────────────────────────────
+
+export interface CategoryCount {
+  /** Category name exactly as stored on-chain and in `markets.category`. */
+  name: string;
+  /** Markets still taking bets: not resolved, not cancelled, not past end time. */
+  openMarkets: number;
+  /** Every indexed market in the category, whatever its state. */
+  totalMarkets: number;
+}
+
+/**
+ * Every market category with its open and total market counts.
+ *
+ * The list starts from the contract's category enum (`MARKET_CATEGORIES`, the
+ * registry's defaults) so a category with no markets yet is still listed, then
+ * appends any other category the indexer has stored on a market. Counts come
+ * from one grouped scan over `markets`, served by `idx_markets_category`.
+ */
+export async function getCategoryCounts(
+  db: Queryable = getDefaultDb(),
+): Promise<CategoryCount[]> {
+  const { rows } = await db.query<{ name: string; open_markets: number; total_markets: number }>(
+    `SELECT category AS name,
+            COUNT(*) FILTER (WHERE ${ACTIVE_CLAUSE})::INT AS open_markets,
+            COUNT(*)::INT AS total_markets
+       FROM markets
+      GROUP BY category`,
+  );
+
+  const counted = new Map(
+    rows.map((row) => [
+      row.name.trim(),
+      { openMarkets: Number(row.open_markets), totalMarkets: Number(row.total_markets) },
+    ]),
+  );
+
+  const canonical: string[] = [...MARKET_CATEGORIES];
+  const discovered = [...counted.keys()]
+    .filter((name) => name.length > 0 && !canonical.includes(name))
+    .sort((a, b) => a.localeCompare(b));
+
+  return [...canonical, ...discovered].map((name) => ({
+    name,
+    openMarkets: counted.get(name)?.openMarkets ?? 0,
+    totalMarkets: counted.get(name)?.totalMarkets ?? 0,
+  }));
 }

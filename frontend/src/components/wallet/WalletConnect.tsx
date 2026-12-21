@@ -5,6 +5,7 @@ import { FiCreditCard, FiChevronDown, FiLogOut, FiCopy, FiCheck } from "react-ic
 import { useWallet } from "@/hooks/useWallet";
 import { truncateAddress } from "@/utils/helpers";
 import WalletModal from "./WalletModal";
+import { t } from "@/i18n";
 
 export default function WalletConnect() {
   const { publicKey, connected, disconnect } = useWallet();
@@ -40,7 +41,7 @@ export default function WalletConnect() {
           className="btn-primary text-sm inline-flex items-center gap-2"
         >
           <FiCreditCard className="w-4 h-4" />
-          Connect Wallet
+          {t.wallet.connect}
         </button>
         <WalletModal isOpen={modalOpen} onClose={() => setModalOpen(false)} />
       </>
@@ -52,6 +53,7 @@ export default function WalletConnect() {
     <div ref={dropdownRef} className="relative">
       <button
         onClick={() => setDropdownOpen((p) => !p)}
+        aria-label={dropdownOpen ? t.wallet.closeMenu : t.wallet.openMenu}
         className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-surface-card border border-surface-border hover:bg-surface-hover text-sm font-medium text-slate-200 transition-colors duration-200"
       >
         <span className="w-2 h-2 rounded-full bg-accent-green animate-pulse" />
@@ -75,7 +77,7 @@ export default function WalletConnect() {
             ) : (
               <FiCopy className="w-4 h-4" />
             )}
-            {copied ? "Copied!" : "Copy Address"}
+            {copied ? t.wallet.copied : t.wallet.copyAddress}
           </button>
           <div className="border-t border-surface-border" />
           <button
@@ -86,7 +88,7 @@ export default function WalletConnect() {
             className="w-full flex items-center gap-3 px-4 py-3 text-sm text-red-400 hover:bg-surface-hover transition-colors"
           >
             <FiLogOut className="w-4 h-4" />
-            Disconnect
+            {t.wallet.disconnect}
           </button>
         </div>
       )}

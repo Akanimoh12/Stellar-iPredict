@@ -36,7 +36,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # ── Services to check ─────────────────────────────────────────────────────────
-SERVICES=("backend" "indexer" "oracle")
+SERVICES=("backend" "db" "indexer" "oracle")
 
 echo -e "${BOLD}iPredict — Pre-PR Verification${NC}"
 echo -e "Branch: implementation-drips (no CI)"
@@ -75,6 +75,19 @@ for SERVICE in "${SERVICES[@]}"; do
     fail "$SERVICE tests FAILED (see output above)"
   fi
 done
+
+# ── Contract WASM hash manifest (#1168) ──────────────────────────────────────
+step "Contract WASM hash manifest"
+info "Running: ./scripts/verify-wasm-hashes.sh"
+if [[ -d "$ROOT/contracts/target/wasm32-unknown-unknown/release" ]]; then
+  if "$ROOT/scripts/verify-wasm-hashes.sh"; then
+    pass "contract WASM hashes match the manifest"
+  else
+    fail "contract WASM hash check FAILED (see output above)"
+  fi
+else
+  info "No built contract WASM found — skipping the hash manifest check."
+fi
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 echo ""

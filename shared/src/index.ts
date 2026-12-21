@@ -3,6 +3,30 @@
  * See `secrets.ts` and `docs/SECRETS.md`.
  */
 export * from "./secrets.js";
+export * from "./wasm-integrity.js";
+
+/**
+ * The shared retry utility every service uses — one backoff curve, one jitter
+ * policy and one type-based retryability rule. See `retry.ts`.
+ */
+export * from "./retry.js";
+
+/**
+ * Shared circuit breaker for out-of-process dependencies (issue #637) and
+ * trend-based heap monitoring (issue #635). Both long-running services use
+ * these implementations so behaviour and thresholds stay consistent.
+ */
+export * from "./circuitBreaker.js";
+export * from "./heapMonitor.js";
+
+/** Error hierarchy: transient / permanent / programming — issue #633. */
+export * from "./errors.js";
+
+/** One configuration pattern with one error shape — issue #631. */
+export * from "./config.js";
+
+/** The shared logger and its canonical field names — issue #630. */
+export * from "./log.js";
 
 /** Canonical market categories stored on-chain and in PostgreSQL. */
 export const MARKET_CATEGORIES = [

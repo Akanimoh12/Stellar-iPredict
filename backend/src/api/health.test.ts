@@ -2,9 +2,13 @@ import { describe, it, expect, afterEach, vi, beforeEach } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { HealthCheckResult } from "@/db/health";
 
-vi.mock("@/db/health", () => ({
-  pingDb: vi.fn(),
-}));
+vi.mock("@/db/health", async () => {
+  const actual = await vi.importActual<typeof import("@/db/health")>("@/db/health");
+  return {
+    ...actual,
+    pingDb: vi.fn(),
+  };
+});
 
 vi.mock("@/db/redis", () => ({
   pingRedis: vi.fn(),
@@ -96,6 +100,18 @@ describe("GET /readyz", () => {
     expect(body.checks.redis.ok).toBe(false);
   });
 
+  it("keeps /healthz liveness at 200 while /readyz reports not ready", async () => {
+    pingDbMock.mockResolvedValue({ ok: false, error: "timeout" });
+    pingRedisMock.mockResolvedValue({ ok: false, error: "no connection" });
+
+    const app = makeServer();
+    const live = await app.inject({ method: "GET", url: "/healthz" });
+    const ready = await app.inject({ method: "GET", url: "/readyz" });
+
+    expect(live.statusCode).toBe(200);
+    expect(ready.statusCode).toBe(503);
+  });
+
   it("bounds a hung dependency check with a timeout instead of hanging", async () => {
     pingDbMock.mockImplementation(() => new Promise(() => {})); // never resolves
     pingRedisMock.mockResolvedValue({ ok: true, latencyMs: 1 });
@@ -120,7 +136,7 @@ describe("GET /readyz", () => {
     expect(res.json().status).toBe("not ready");
   });
 
-  it("includes the system tag in OpenAPI schema", async () => {
+  it("is kept out of the published OpenAPI spec as an internal probe (#603)", async () => {
     pingDbMock.mockResolvedValue({ ok: true, latencyMs: 1 });
     pingRedisMock.mockResolvedValue({ ok: true, latencyMs: 1 });
 
@@ -128,8 +144,6 @@ describe("GET /readyz", () => {
     await app.ready();
 
     const spec = app.swagger();
-    const readyzPath = spec.paths?.["/readyz"];
-    expect(readyzPath).toBeDefined();
-    expect(readyzPath?.get?.tags).toContain("system");
+    expect(spec.paths?.["/readyz"]).toBeUndefined();
   });
 });

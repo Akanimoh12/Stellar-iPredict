@@ -9,6 +9,11 @@ import {
   getMarketById,
   getMarkets,
   getResolutionDelayStatus,
+  getUnmappableCandidates,
+  getCategoryCounts,
+  searchMarkets,
+  normaliseSearchQuery,
+  MARKET_SEARCH_MAX_QUERY_LENGTH,
   type Queryable,
   type MarketCategory,
 } from "../db/markets.js";
@@ -18,21 +23,27 @@ import { queryWithCancel, type CancellablePool } from "../db/pool.js";
 import {
   marketKey,
   marketsListKey,
+  marketsSearchKey,
   betsKey,
   oddsKey,
+  categoriesKey,
   CACHE_TTLS,
 } from "../cache/cacheKeys.js";
+import { cacheControlPublic } from "../cache/cacheControl.js";
+import { MAX_PAGINATION_LIMIT, MAX_PAGINATION_OFFSET } from "../lib/pagination.js";
 
 type MarketParams = {
   id: string;
 };
 
-// TTLs in seconds — mirrors docs/ORACLE_AND_BACKEND.md §Caching Strategy
-const MARKET_DETAIL_TTL = 30;
-const MARKETS_ACTIVE_TTL = 15;
-const MARKETS_DEFAULT_TTL = 30;
-const BETS_TTL = CACHE_TTLS.bets; // 30s
-const ODDS_TTL = CACHE_TTLS.odds; // 30s
+// TTLs in seconds — sourced from CACHE_TTLS in cacheKeys.ts so the
+// server-side cache and the Cache-Control header never drift apart (#480).
+const MARKET_DETAIL_TTL = CACHE_TTLS.market;
+const MARKETS_ACTIVE_TTL = CACHE_TTLS.marketsActive;
+const MARKETS_DEFAULT_TTL = CACHE_TTLS.marketsAll;
+const BETS_TTL = CACHE_TTLS.bets;
+const ODDS_TTL = CACHE_TTLS.odds;
+const CATEGORIES_TTL = CACHE_TTLS.categories;
 
 export function parsePositiveInteger(value: string): number | null {
   if (!/^\d+$/.test(value)) {
@@ -75,17 +86,45 @@ const categorySchema = z
     message: "Invalid category. Must be one of: Crypto, Sports, Politics, Entertainment, Science",
   });
 
-const marketsQuerySchema = z.object({
-  filter: z
-    .enum(["active", "resolved", "ended", "cancelled", "all"])
-    .default("all"),
-  category: categorySchema,
-  sort: z
-    .enum(["newest", "volume", "ending_soon", "bettors"])
-    .default("newest"),
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(20),
-});
+const marketsQuerySchema = z
+  .object({
+    filter: z
+      .enum(["active", "resolved", "ended", "cancelled", "all"])
+      .default("all"),
+    category: categorySchema,
+    sort: z
+      .enum(["newest", "volume", "ending_soon", "bettors"])
+      .default("newest"),
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(MAX_PAGINATION_LIMIT).default(20),
+  })
+  .strict()
+  .superRefine(({ page, limit }, ctx) => {
+    const offset = (page - 1) * limit;
+    if (offset > MAX_PAGINATION_OFFSET) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["page"],
+        message: `Requested page produces offset ${offset}, above the maximum ${MAX_PAGINATION_OFFSET}. Use cursor-based pagination for deeper results.`,
+      });
+    }
+  });
+
+const searchQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(MAX_PAGINATION_LIMIT).default(20),
+  })
+  .superRefine(({ page, limit }, ctx) => {
+    const offset = (page - 1) * limit;
+    if (offset > MAX_PAGINATION_OFFSET) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["page"],
+        message: `Requested page produces offset ${offset}, above the maximum ${MAX_PAGINATION_OFFSET}. Use cursor-based pagination for deeper results.`,
+      });
+    }
+  });
 
 export const marketResponseSchema = {
   type: "object",
@@ -209,20 +248,41 @@ function withCancellation(
   }
   const cancellablePool = db as unknown as CancellablePool;
   return {
-    query: (text: string, values?: unknown[]) =>
-      queryWithCancel(cancellablePool, text, values ?? [], { signal, route }),
+    query: <T>(text: string, values?: unknown[]) =>
+      queryWithCancel(cancellablePool, text, values ?? [], { signal, route }) as unknown as Promise<{ rows: T[] }>,
   };
 }
 
 export function createMarketsRoutes(
   app: FastifyInstance,
   db: Queryable,
-  redis?: Redis
+  redis?: Redis,
+  basePath = "/api",
 ): void {
   // ── GET /api/markets ──────────────────────────────────────────────────────
   app.get(
-    "/api/markets",
+    `${basePath}/markets`,
     {
+      preValidation: async (request, reply) => {
+        const query = request.query as Record<string, unknown>;
+        const unknownParameter = Object.keys(query).find(
+          (key) =>
+            key !== "filter" &&
+            key !== "category" &&
+            key !== "sort" &&
+            key !== "page" &&
+            key !== "limit",
+        );
+        if (unknownParameter) {
+          return reply.status(400).send({
+            error: {
+              code: "BAD_REQUEST",
+              message: `Unknown query parameter: ${unknownParameter}`,
+              requestId: request.id,
+            },
+          });
+        }
+      },
       schema: {
         summary: "List markets with filtering, sorting and pagination",
         tags: ["markets"],
@@ -247,18 +307,41 @@ export function createMarketsRoutes(
             page: {
               type: "integer",
               minimum: 1,
-              description: "Page number (1-indexed)",
+              description: `Page number (1-indexed). (page - 1) × limit must not exceed ${MAX_PAGINATION_OFFSET}; use cursor-based pagination for deeper results.`,
             },
             limit: {
               type: "integer",
               minimum: 1,
-              maximum: 100,
-              description: "Results per page",
+              maximum: MAX_PAGINATION_LIMIT,
+              description: `Results per page (maximum ${MAX_PAGINATION_LIMIT})`,
             },
           },
         },
-        response: {
-          200: marketsListResponseSchema,
+                response: {
+          200: {
+            type: "object",
+            additionalProperties: false,
+            headers: {
+              "Cache-Control": {
+                type: "string",
+                description:
+                  "Cache directives. `max-age` mirrors the server-side Redis TTL. " +
+                  "Varies by filter: `active` filter → 15s, default → 30s.",
+                example: "public, max-age=30, stale-while-revalidate=30",
+              },
+              ETag: {
+                type: "string",
+                description: "Strong ETag for conditional GET (RFC 7232).",
+              },
+            },
+            properties: {
+              markets: { type: "array", items: marketResponseSchema },
+              total: { type: "number" },
+              page: { type: "number" },
+              limit: { type: "number" },
+            },
+            required: ["markets", "total", "page", "limit"],
+          },
           304: { type: "null", description: "Not Modified" },
           400: errorResponseSchema,
         },
@@ -270,7 +353,8 @@ export function createMarketsRoutes(
         return reply.status(400).send({
           error: {
             code: "BAD_REQUEST",
-            message: "Invalid query parameters",
+            message:
+              parsed.error.issues[0]?.message ?? "Invalid query parameters",
             issues: parsed.error.issues,
             requestId: request.id,
           },
@@ -288,7 +372,7 @@ export function createMarketsRoutes(
         "GET /api/markets",
       );
 
-      const result = redis
+            const result = redis
         ? await getOrSet(redis, key, ttl, () =>
             getMarkets({ filter, category, sort, page, limit }, cancellableDb)
           )
@@ -303,6 +387,7 @@ export function createMarketsRoutes(
 
       const etag = computeEtag(body);
       reply.header("ETag", etag);
+      reply.header("Cache-Control", cacheControlPublic(ttl));
 
       if (matchesIfNoneMatch(request.headers["if-none-match"], etag)) {
         return reply.status(304).send();
@@ -317,7 +402,7 @@ export function createMarketsRoutes(
   // late (usually an oracle-aggregator outage). Static path — Fastify matches
   // it ahead of `/api/markets/:id`.
   app.get(
-    "/api/markets/resolution-status",
+    `${basePath}/markets/resolution-status`,
     {
       schema: {
         summary: "Whether market resolution is currently delayed",
@@ -354,14 +439,173 @@ export function createMarketsRoutes(
     async (_request, reply) => {
       const status = await getResolutionDelayStatus(db);
       // Short cache — this is a coarse signal and the query hits `markets`.
-      reply.header("Cache-Control", "public, max-age=30");
+      reply.header("Cache-Control", cacheControlPublic(30));
       return reply.status(200).send(status);
+    }
+  );
+
+  // ── GET /api/markets/unmappable ────────────────────────────────────────────
+  // Issue #745: markets no adapter can resolve must be found well before
+  // expiry, not at it. Static path — Fastify matches it ahead of
+  // `/api/markets/:id`.
+  //
+  // The backend does not hold the oracle's adapter rules, so it reports the
+  // *candidate set* — open, un-cancelled markets ordered by how soon they
+  // expire — and the caller classifies them. Duplicating an adapter list into
+  // SQL would let the two drift apart silently, which is the failure this
+  // endpoint exists to prevent.
+  app.get(
+    `${basePath}/markets/unmappable`,
+    {
+      schema: {
+        summary: "Open markets that may be unresolvable, soonest to expire first",
+        description:
+          "Candidate set for the oracle's mappability sweep (#745). The backend does not know which markets " +
+          "an adapter can query, so it returns open, un-cancelled markets ordered by end_time ascending. " +
+          "Markets already past end_time lead the list: they are the ones holding stakes with no resolution path.",
+        tags: ["markets"],
+        response: {
+          200: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              candidates: {
+                type: "array",
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: {
+                    id: { type: "string" },
+                    question: { type: "string" },
+                    category: { type: "string" },
+                    end_time: { type: "string", description: "Epoch seconds" },
+                  },
+                  required: ["id", "question", "category", "end_time"],
+                },
+              },
+              checked: { type: "number", description: "Candidates returned" },
+              windowSeconds: { type: "number" },
+              includePastExpiry: { type: "boolean" },
+              checkedAt: { type: "string" },
+            },
+            required: ["candidates", "checked", "windowSeconds", "includePastExpiry", "checkedAt"],
+          },
+        },
+      },
+    },
+    async (_request, reply) => {
+      // Short cache: this drives a periodic sweep, not a user-facing view, and
+      // an operator running it repeatedly should not hammer `markets`.
+      reply.header("Cache-Control", cacheControlPublic(60));
+      return getUnmappableCandidates(db);
+    }
+  );
+
+  // ── GET /api/markets/search (#1169) ────────────────────────────────────────
+  // Keyword search over market questions. Static path — Fastify matches it
+  // ahead of `/api/markets/:id`.
+  app.get(
+    `${basePath}/markets/search`,
+    {
+      schema: {
+        summary: "Search markets by keyword in the question text",
+        description:
+          "Full-text search over market questions, ranked by relevance. Returns the same market shape as the list endpoint.",
+        tags: ["markets"],
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            q: {
+              type: "string",
+              description: "Search keywords. Required, non-empty, and at most 100 characters after trimming.",
+            },
+            page: {
+              type: "integer",
+              minimum: 1,
+              description: `Page number (1-indexed). (page - 1) × limit must not exceed ${MAX_PAGINATION_OFFSET}; use cursor-based pagination for deeper results.`,
+            },
+            limit: {
+              type: "integer",
+              minimum: 1,
+              maximum: MAX_PAGINATION_LIMIT,
+              description: `Results per page (maximum ${MAX_PAGINATION_LIMIT})`,
+            },
+          },
+          required: ["q"],
+        },
+        response: {
+          200: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              markets: { type: "array", items: marketResponseSchema },
+              total: { type: "number" },
+              page: { type: "number" },
+              limit: { type: "number" },
+            },
+            required: ["markets", "total", "page", "limit"],
+          },
+          400: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const rawQuery = (request.query as { q?: unknown }).q;
+      const normalised =
+        typeof rawQuery === "string" ? normaliseSearchQuery(rawQuery) : null;
+
+      if (
+        normalised === null ||
+        normalised.length > MARKET_SEARCH_MAX_QUERY_LENGTH
+      ) {
+        return reply.status(400).send({
+          error: {
+            code: "BAD_REQUEST",
+            message: "q is required and must be a non-empty query of at most 100 characters",
+            requestId: request.id,
+          },
+        });
+      }
+
+      const parsed = searchQuerySchema.safeParse(request.query);
+      if (!parsed.success) {
+        return reply.status(400).send({
+          error: {
+            code: "BAD_REQUEST",
+            message: parsed.error.issues[0]?.message ?? "Invalid query parameters",
+            requestId: request.id,
+          },
+        });
+      }
+
+      const { page, limit } = parsed.data;
+      const ttl = CACHE_TTLS.marketsSearch;
+      const cancellableDb = withCancellation(
+        db,
+        request.abortSignal,
+        "GET /api/markets/search",
+      );
+
+      const loader = () =>
+        searchMarkets({ query: normalised, page, limit }, cancellableDb);
+      const result = redis
+        ? await getOrSet(redis, marketsSearchKey(normalised, page, limit), ttl, loader)
+        : await loader();
+
+      reply.header("Cache-Control", cacheControlPublic(ttl));
+      return reply.status(200).send({
+        markets: result.rows,
+        total: result.total,
+        page: result.page,
+        limit: result.limit,
+      });
     }
   );
 
   // ── GET /api/markets/:id/odds ─────────────────────────────────────────────
   app.get<{ Params: MarketParams }>(
-    "/api/markets/:id/odds",
+    `${basePath}/markets/:id/odds`,
     {
       schema: {
         summary: "Get derived odds and implied probabilities for a market",
@@ -374,14 +618,25 @@ export function createMarketsRoutes(
           },
           required: ["id"],
         },
-        response: {
-          200: oddsResponseSchema,
+                response: {
+          200: {
+            ...oddsResponseSchema,
+            headers: {
+              "Cache-Control": {
+                type: "string",
+                description:
+                  "Cache directives for this response. " +
+                  "`max-age` mirrors the server-side Redis odds TTL (30s).",
+                example: "public, max-age=30, stale-while-revalidate=30",
+              },
+            },
+          },
           400: errorResponseSchema,
           404: errorResponseSchema,
         },
       },
     },
-    async (request) => {
+        async (request, reply) => {
       const id = parsePositiveInteger(request.params.id);
       if (id === null) {
         throw badRequest("id must be a positive integer");
@@ -440,6 +695,7 @@ export function createMarketsRoutes(
         };
       };
 
+      reply.header("Cache-Control", cacheControlPublic(ODDS_TTL));
       return redis
         ? getOrSet(redis, oddsKey(id), ODDS_TTL, calculateOddsPayload)
         : calculateOddsPayload();
@@ -448,7 +704,7 @@ export function createMarketsRoutes(
 
   // ── GET /api/markets/:id ──────────────────────────────────────────────────
   app.get<{ Params: MarketParams }>(
-    "/api/markets/:id",
+    `${basePath}/markets/:id`,
     {
       schema: {
         summary: "Get details of a market from its ID",
@@ -461,14 +717,25 @@ export function createMarketsRoutes(
           },
           required: ["id"],
         },
-        response: {
-          200: marketResponseSchema,
+                response: {
+          200: {
+            ...marketResponseSchema,
+            headers: {
+              "Cache-Control": {
+                type: "string",
+                description:
+                  "Cache directives for this response. " +
+                  "`max-age` mirrors the server-side Redis market-detail TTL (30s).",
+                example: "public, max-age=30, stale-while-revalidate=30",
+              },
+            },
+          },
           400: errorResponseSchema,
           404: errorResponseSchema,
         },
       },
     },
-    async (request) => {
+        async (request, reply) => {
       const id = parsePositiveInteger(request.params.id);
       if (id === null) {
         throw badRequest("id must be a positive integer");
@@ -488,6 +755,7 @@ export function createMarketsRoutes(
         throw notFound("Market not found");
       }
 
+      reply.header("Cache-Control", cacheControlPublic(MARKET_DETAIL_TTL));
       return market;
     }
   );
@@ -496,7 +764,7 @@ export function createMarketsRoutes(
   // Cache: betsKey(id), TTL = 30s (#113).
   // Invalidated by invalidateOnMarketResolved / invalidateOnBetPlaced.
   app.get<{ Params: MarketParams }>(
-    "/api/markets/:id/bets",
+    `${basePath}/markets/:id/bets`,
     {
       schema: {
         summary: "List bets for a market, paginated",
@@ -516,20 +784,30 @@ export function createMarketsRoutes(
             page: {
               type: "integer",
               minimum: 1,
-              description: "Page number (1-indexed)",
+              description: `Page number (1-indexed). (page - 1) × limit must not exceed ${MAX_PAGINATION_OFFSET}; use cursor-based pagination for deeper results.`,
             },
             limit: {
               type: "integer",
               minimum: 1,
-              maximum: 100,
-              description: "Results per page",
+              maximum: MAX_PAGINATION_LIMIT,
+              description: `Results per page (maximum ${MAX_PAGINATION_LIMIT})`,
             },
           },
         },
-        response: {
+                response: {
           200: {
             type: "object",
             additionalProperties: false,
+            headers: {
+              "Cache-Control": {
+                type: "string",
+                description:
+                  "Cache directives for this response. " +
+                  "`max-age` mirrors the server-side Redis bets TTL (30s). " +
+                  "Public blockchain data; safe for shared caches.",
+                example: "public, max-age=30, stale-while-revalidate=30",
+              },
+            },
             properties: {
               bets: {
                 type: "array",
@@ -568,7 +846,7 @@ export function createMarketsRoutes(
         },
       },
     },
-    async (request) => {
+        async (request, reply) => {
       const id = parsePositiveInteger(request.params.id);
       if (id === null) {
         throw badRequest("id must be a positive integer");
@@ -576,7 +854,13 @@ export function createMarketsRoutes(
 
       const query = request.query as { page?: number; limit?: number };
       const page = Math.max(1, query.page ?? 1);
-      const limit = Math.min(100, Math.max(1, query.limit ?? 50));
+      const limit = Math.min(MAX_PAGINATION_LIMIT, Math.max(1, query.limit ?? 50));
+      const offset = (page - 1) * limit;
+      if (offset > MAX_PAGINATION_OFFSET) {
+        throw badRequest(
+          `Requested page produces offset ${offset}, above the maximum ${MAX_PAGINATION_OFFSET}. Use cursor-based pagination for deeper results.`,
+        );
+      }
 
       const cancellableDb = withCancellation(
         db,
@@ -605,7 +889,73 @@ export function createMarketsRoutes(
       const key = betsKey(id);
       const loader = () => getBetsByMarketFromDb(id, page, limit, cancellableDb);
 
+      reply.header("Cache-Control", cacheControlPublic(BETS_TTL));
       return redis ? getOrSet(redis, key, BETS_TTL, loader) : loader();
+    },
+  );
+
+  // ── GET /api/v1/categories (#1174) ────────────────────────────────────────
+  // Lets the frontend render category filters from data instead of a
+  // hard-coded list. Counts are cached for CATEGORIES_TTL; the indexer drops
+  // the cache entry when a market is created, resolved or cancelled.
+  app.get(
+    `${basePath}/categories`,
+    {
+      schema: {
+        summary: "Market categories with open and total market counts",
+        description:
+          "Every market category with the number of open markets (not resolved, not cancelled, " +
+          "end time in the future) and the total number of indexed markets. Categories from the " +
+          "contract's category set are always listed, with zero counts when they have no markets; " +
+          "any other category found on an indexed market is appended.",
+        tags: ["markets"],
+        response: {
+          200: {
+            type: "object",
+            additionalProperties: false,
+            headers: {
+              "Cache-Control": {
+                type: "string",
+                description: `Public, max-age=${CACHE_TTLS.categories} (mirrors the server-side cache).`,
+                example: `public, max-age=${CACHE_TTLS.categories}, stale-while-revalidate=${CACHE_TTLS.categories}`,
+              },
+              ETag: { type: "string", description: "Strong ETag for conditional GET (RFC 7232)." },
+            },
+            properties: {
+              categories: {
+                type: "array",
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: {
+                    name: { type: "string" },
+                    openMarkets: { type: "number" },
+                    totalMarkets: { type: "number" },
+                  },
+                  required: ["name", "openMarkets", "totalMarkets"],
+                },
+              },
+            },
+            required: ["categories"],
+          },
+          304: { type: "null", description: "Not Modified" },
+        },
+      },
+    },
+    async (request, reply) => {
+      const loader = async () => ({ categories: await getCategoryCounts(db) });
+      const body = redis
+        ? await getOrSet(redis, categoriesKey(), CATEGORIES_TTL, loader)
+        : await loader();
+
+      const etag = computeEtag(body);
+      reply.header("ETag", etag);
+      reply.header("Cache-Control", cacheControlPublic(CATEGORIES_TTL));
+
+      if (matchesIfNoneMatch(request.headers["if-none-match"], etag)) {
+        return reply.status(304).send();
+      }
+      return reply.status(200).send(body);
     },
   );
 }

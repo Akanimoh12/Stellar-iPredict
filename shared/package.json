@@ -1,6 +1,7 @@
 {
   "name": "@ipredict/shared",
   "version": "0.1.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -18,7 +19,8 @@
     "build": "tsc -p tsconfig.json",
     "prepare": "npm run build",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && node --test dist"
+    "test": "npm run build && node --test \"dist/**/*.test.js\"",
+    "lint": "tsc --noEmit"
   },
   "devDependencies": {
     "typescript": "^5.7.3"

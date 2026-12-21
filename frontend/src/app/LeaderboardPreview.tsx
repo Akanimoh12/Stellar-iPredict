@@ -4,6 +4,7 @@ import React from "react";
 import { useLeaderboard } from "@/hooks/useLeaderboard";
 import { FiAward } from "react-icons/fi";
 import Skeleton from "@/components/ui/Skeleton";
+import { formatNumber } from "@/utils/helpers";
 
 const MEDAL_COLORS = [
   "bg-amber-500/20 text-amber-400 border-amber-500/20",
@@ -58,11 +59,11 @@ export default function LeaderboardPreview() {
           <div className="flex items-center justify-between text-sm">
             <div>
               <span className="text-slate-500">Points</span>
-              <p className="font-semibold text-primary-400">{player.points.toLocaleString()}</p>
+              <p className="font-semibold text-primary-400">{formatNumber(player.points)}</p>
             </div>
             <div className="text-right">
               <span className="text-slate-500">Win Rate</span>
-              <p className="font-semibold text-accent-green">{player.winRate.toFixed(1)}%</p>
+              <p className="font-semibold text-accent-green">{formatNumber(player.winRate, 1)}%</p>
             </div>
           </div>
         </div>

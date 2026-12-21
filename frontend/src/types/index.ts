@@ -92,6 +92,7 @@ export type MarketSort = "newest" | "volume" | "ending_soon" | "bettors";
 
 export interface TransactionResult {
   success: boolean;
+  status?: "pending";
   hash?: string;
   error?: string;
 }
@@ -128,7 +129,8 @@ export interface MarketEvent {
     | "fees_withdrawn";
   user: string;
   marketId: number;
-  amount?: number;
+  /** Exact amount in stroops (bigint), never rounded through Number. */
+  amount?: bigint;
   timestamp: number;
   txHash: string;
 }

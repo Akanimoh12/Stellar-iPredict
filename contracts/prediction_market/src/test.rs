@@ -61,15 +61,39 @@ fn setup() -> OracleTest {
     let client = PredictionMarketContractClient::new(&env, &market_id);
 
     client.initialize(&admin, &token_id, &referral_id, &leaderboard_id, &xlm_sac_id);
+    // Bets call into the referral and leaderboard contracts, so wire them up too.
+    ipredict_token::IPredictTokenContractClient::new(&env, &token_id).initialize(
+        &admin,
+        &String::from_str(&env, "IPREDICT"),
+        &String::from_str(&env, "IPRED"),
+        &7u32,
+    );
+    let leaderboard = leaderboard::LeaderboardContractClient::new(&env, &leaderboard_id);
+    leaderboard.initialize(&admin, &market_id, &referral_id);
+    leaderboard.set_token(&admin, &token_id);
+    ipredict_token::IPredictTokenContractClient::new(&env, &token_id).set_minter(&leaderboard_id);
+    referral_registry::ReferralRegistryContractClient::new(&env, &referral_id)
+        .initialize(&admin, &market_id, &token_id, &leaderboard_id, &xlm_sac_id);
 
     let market = create_market(&env, &client, &admin);
-    OracleTest {
+    let t = OracleTest {
         env,
         client,
         admin,
         market_id: market,
         xlm_admin,
         xlm,
+    };
+    seed_both_sides(&t, market);
+    t
+}
+
+/// Place one bet on each side so the market clears the resolution liquidity floor (#794).
+fn seed_both_sides(t: &OracleTest, market_id: u64) {
+    for is_yes in [true, false] {
+        let who = Address::generate(&t.env);
+        fund(t, &who, 100_0000000);
+        t.client.place_bet(&who, &market_id, &is_yes, &10_0000000_i128);
     }
 }
 
@@ -163,7 +187,7 @@ fn submit_before_market_expiry_is_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #28)")] // OracleBondTooSmall
+#[should_panic(expected = "Error(Contract, #27)")] // OracleBondTooSmall
 fn submit_with_bond_below_minimum_is_rejected() {
     let t = setup();
     expire_market(&t);
@@ -200,7 +224,7 @@ fn challenge_escalates_to_council_without_finalizing() {
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #28)")] // OracleBondTooSmall
+#[should_panic(expected = "Error(Contract, #27)")] // OracleBondTooSmall
 fn challenge_rejects_bond_not_strictly_larger_than_submitter() {
     let t = setup();
     submit(&t, t.market_id, true);
@@ -210,7 +234,7 @@ fn challenge_rejects_bond_not_strictly_larger_than_submitter() {
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #28)")] // OracleBondTooSmall
+#[should_panic(expected = "Error(Contract, #27)")] // OracleBondTooSmall
 fn challenge_rejects_below_disputer_minimum() {
     let t = setup();
     submit(&t, t.market_id, true);
@@ -219,7 +243,7 @@ fn challenge_rejects_below_disputer_minimum() {
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #26)")] // OracleWindowClosed
+#[should_panic(expected = "Error(Contract, #25)")] // OracleWindowClosed
 fn challenge_after_window_elapsed_is_rejected() {
     let t = setup();
     submit(&t, t.market_id, true);
@@ -301,7 +325,7 @@ fn finalize_an_escalated_submission_is_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #27)")] // OracleInvalidState
+#[should_panic(expected = "Error(Contract, #26)")] // OracleInvalidState
 fn double_finalize_is_rejected() {
     let t = setup();
     submit(&t, t.market_id, true);
@@ -320,7 +344,7 @@ fn council_ruling_upholding_submitter_finalizes() {
     escalate(&t);
 
     // Council rules in the submitter's favour (outcome == submission.outcome).
-    t.client.resolve_challenge(&t.admin, &t.market_id, &true);
+    council_ruling(&t, &t.admin, t.market_id, true);
 
     let sub = t.client.get_oracle_submission(&t.market_id);
     assert_eq!(sub.state, OracleState::Finalized);
@@ -337,7 +361,7 @@ fn council_ruling_against_submitter_finalizes() {
     submit(&t, t.market_id, true); // submitter asserts `true`
     escalate(&t);
 
-    t.client.resolve_challenge(&t.admin, &t.market_id, &false);
+    council_ruling(&t, &t.admin, t.market_id, false);
 
     let sub = t.client.get_oracle_submission(&t.market_id);
     assert_eq!(sub.state, OracleState::Finalized);
@@ -357,11 +381,11 @@ fn resolve_challenge_by_non_resolver_is_rejected() {
 }
 
 #[test]
-#[should_panic(expected = "Error(Contract, #27)")] // OracleInvalidState
+#[should_panic(expected = "Error(Contract, #26)")] // OracleInvalidState
 fn resolve_challenge_when_not_escalated_is_rejected() {
     let t = setup();
     submit(&t, t.market_id, true); // still Submitted
-    t.client.resolve_challenge(&t.admin, &t.market_id, &true);
+    council_ruling(&t, &t.admin, t.market_id, true);
 }
 
 // ── No fees accrue on the unchallenged auto-finalize path ────────────────────
@@ -371,6 +395,20 @@ fn unchallenged_finalize_does_not_accumulate_fees() {
     let t = setup();
     submit(&t, t.market_id, true);
     advance(&t.env, CHALLENGE_WINDOW);
+    let fees_before = t.client.get_accumulated_fees();
     t.client.finalize_outcome(&t.market_id);
-    assert_eq!(t.client.get_accumulated_fees(), 0);
+    assert_eq!(t.client.get_accumulated_fees(), fees_before);
+}
+
+// Settlement fixtures must satisfy the current council vote and deadline requirements.
+fn council_ruling(t: &OracleTest, caller: &Address, market_id: u64, outcome: bool) {
+    let submission = t.client.get_oracle_submission(&market_id);
+    if submission.state == OracleState::Escalated {
+        t.client.vote_on_challenge(caller, &market_id, &outcome);
+        let now = t.env.ledger().timestamp();
+        if now < submission.council_deadline {
+            advance(&t.env, submission.council_deadline - now);
+        }
+    }
+    t.client.resolve_challenge(caller, &market_id, &outcome);
 }

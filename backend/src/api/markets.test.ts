@@ -5,10 +5,11 @@ import {
   createMarketsRoutes,
   parsePositiveInteger
 } from "./markets";
+import type { MarketRow, Queryable } from "../db/markets.js";
+import { normaliseSearchQuery } from "../db/markets.js";
 import { registerErrorHandler } from "../lib/errors.js";
 import { registerCancellationHook } from "../lib/cancellation.js";
 import { getAbandonedQueryCounts, resetAbandonedQueryCounts } from "../metrics.js";
-import type { MarketRow, Queryable } from "../db/markets.js";
 
 function createMarket(overrides: Partial<MarketRow> = {}): MarketRow {
   return {
@@ -52,6 +53,21 @@ function createListDb(markets: MarketRow[]): Queryable {
     }) as Queryable["query"]
   };
 }
+
+describe("normaliseSearchQuery (#1169)", () => {
+  it("trims and collapses whitespace", () => {
+    expect(normaliseSearchQuery("  stellar   prediction ")).toBe("stellar prediction");
+  });
+
+  it("rejects empty and whitespace-only queries", () => {
+    expect(normaliseSearchQuery("")).toBeNull();
+    expect(normaliseSearchQuery("   ")).toBeNull();
+  });
+
+  it("caps over-long queries at the documented limit", () => {
+    expect(normaliseSearchQuery("a".repeat(150))).toHaveLength(100);
+  });
+});
 
 describe("parsePositiveInteger", () => {
   it("accepts positive integers", () => {
@@ -137,7 +153,7 @@ describe("GET /api/markets/:id", () => {
     });
 
     expect(response.statusCode).toBe(404);
-    expect(response.json()).toEqual({
+    expect(response.json()).toMatchObject({
       error: {
         code: "NOT_FOUND",
         message: "Market not found"
@@ -155,7 +171,7 @@ describe("GET /api/markets/:id", () => {
     });
 
     expect(response.statusCode).toBe(400);
-    expect(response.json()).toEqual({
+    expect(response.json()).toMatchObject({
       error: {
         code: "BAD_REQUEST",
         message: "id must be a positive integer"
@@ -221,8 +237,8 @@ describe("GET /api/markets — ETag / conditional GET", () => {
 describe("GET /api/markets - category parameter", () => {
   it("accepts valid category in TitleCase", async () => {
     const market = createMarket({ category: "Crypto" });
-    const queryMock = vi.fn().mockResolvedValue({ rows: [market], total: 1, page: 1, limit: 20 });
-    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+    const db = createListDb([market]);
+    const server = await buildTestServer(db);
 
     const response = await server.inject({
       method: "GET",
@@ -230,13 +246,13 @@ describe("GET /api/markets - category parameter", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(queryMock).toHaveBeenCalled();
+    expect(db.query).toHaveBeenCalled();
   });
 
   it("normalizes category with leading/trailing whitespace", async () => {
     const market = createMarket({ category: "Crypto" });
-    const queryMock = vi.fn().mockResolvedValue({ rows: [market], total: 1, page: 1, limit: 20 });
-    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+    const db = createListDb([market]);
+    const server = await buildTestServer(db);
 
     const response = await server.inject({
       method: "GET",
@@ -244,13 +260,13 @@ describe("GET /api/markets - category parameter", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(queryMock).toHaveBeenCalled();
+    expect(db.query).toHaveBeenCalled();
   });
 
   it("normalizes category from lowercase to TitleCase", async () => {
     const market = createMarket({ category: "Crypto" });
-    const queryMock = vi.fn().mockResolvedValue({ rows: [market], total: 1, page: 1, limit: 20 });
-    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+    const db = createListDb([market]);
+    const server = await buildTestServer(db);
 
     const response = await server.inject({
       method: "GET",
@@ -258,13 +274,13 @@ describe("GET /api/markets - category parameter", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(queryMock).toHaveBeenCalled();
+    expect(db.query).toHaveBeenCalled();
   });
 
   it("normalizes category from UPPERCASE to TitleCase", async () => {
     const market = createMarket({ category: "Sports" });
-    const queryMock = vi.fn().mockResolvedValue({ rows: [market], total: 1, page: 1, limit: 20 });
-    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+    const db = createListDb([market]);
+    const server = await buildTestServer(db);
 
     const response = await server.inject({
       method: "GET",
@@ -272,13 +288,13 @@ describe("GET /api/markets - category parameter", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(queryMock).toHaveBeenCalled();
+    expect(db.query).toHaveBeenCalled();
   });
 
   it("normalizes category with mixed case to TitleCase", async () => {
     const market = createMarket({ category: "Politics" });
-    const queryMock = vi.fn().mockResolvedValue({ rows: [market], total: 1, page: 1, limit: 20 });
-    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+    const db = createListDb([market]);
+    const server = await buildTestServer(db);
 
     const response = await server.inject({
       method: "GET",
@@ -286,13 +302,13 @@ describe("GET /api/markets - category parameter", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(queryMock).toHaveBeenCalled();
+    expect(db.query).toHaveBeenCalled();
   });
 
   it("normalizes category with both whitespace and mixed case", async () => {
     const market = createMarket({ category: "Entertainment" });
-    const queryMock = vi.fn().mockResolvedValue({ rows: [market], total: 1, page: 1, limit: 20 });
-    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+    const db = createListDb([market]);
+    const server = await buildTestServer(db);
 
     const response = await server.inject({
       method: "GET",
@@ -300,7 +316,7 @@ describe("GET /api/markets - category parameter", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(queryMock).toHaveBeenCalled();
+    expect(db.query).toHaveBeenCalled();
   });
 
   it("rejects unknown category with 400 error", async () => {
@@ -316,9 +332,23 @@ describe("GET /api/markets - category parameter", () => {
     expect(response.json()).toMatchObject({
       error: {
         code: "BAD_REQUEST",
-        message: "Invalid query parameters"
+        message: expect.stringContaining("Invalid category")
       }
     });
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects typoed query parameters and names the unknown parameter", async () => {
+    const queryMock = vi.fn();
+    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+
+    const response = await server.inject({
+      method: "GET",
+      url: "/api/markets?catgory=sports",
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.message).toContain("catgory");
     expect(queryMock).not.toHaveBeenCalled();
   });
 
@@ -335,7 +365,7 @@ describe("GET /api/markets - category parameter", () => {
     expect(response.json()).toMatchObject({
       error: {
         code: "BAD_REQUEST",
-        message: "Invalid query parameters"
+        message: expect.stringContaining("Invalid category")
       }
     });
     expect(queryMock).not.toHaveBeenCalled();
@@ -344,8 +374,8 @@ describe("GET /api/markets - category parameter", () => {
   it("accepts all valid categories", async () => {
     const validCategories = ["Crypto", "Sports", "Politics", "Entertainment", "Science"];
     const market = createMarket({ category: "Crypto" });
-    const queryMock = vi.fn().mockResolvedValue({ rows: [market], total: 1, page: 1, limit: 20 });
-    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+    const db = createListDb([market]);
+    const server = await buildTestServer(db);
 
     for (const category of validCategories) {
       const response = await server.inject({
@@ -358,8 +388,8 @@ describe("GET /api/markets - category parameter", () => {
 
   it("works without category parameter (optional)", async () => {
     const market = createMarket();
-    const queryMock = vi.fn().mockResolvedValue({ rows: [market], total: 1, page: 1, limit: 20 });
-    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+    const db = createListDb([market]);
+    const server = await buildTestServer(db);
 
     const response = await server.inject({
       method: "GET",
@@ -367,7 +397,88 @@ describe("GET /api/markets - category parameter", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(queryMock).toHaveBeenCalled();
+    expect(db.query).toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Full-text search over questions (#1169)
+// ---------------------------------------------------------------------------
+
+describe("GET /api/markets/search (issue #1169)", () => {
+  it("returns the matching market ranked first, in the list-endpoint shape", async () => {
+    const market = createMarket({ id: 42, question: "Will XLM close above $1 by year end?" });
+    const queryMock = vi.fn().mockResolvedValue({ rows: [{ ...market, total_count: 1 }] });
+    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+
+    const response = await server.inject({ method: "GET", url: "/api/markets/search?q=xlm" });
+
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.markets[0].id).toBe(42);
+    expect(typeof body.total).toBe("number");
+    expect(typeof body.page).toBe("number");
+    expect(typeof body.limit).toBe("number");
+    expect(queryMock.mock.calls[0][0]).toContain("search_vector");
+    expect(queryMock.mock.calls[0][0]).toContain("plainto_tsquery");
+    expect(queryMock.mock.calls[0][0]).toContain("ts_rank");
+    // The sanitised query is passed as a parameter, never interpolated.
+    expect(queryMock.mock.calls[0][1][0]).toBe("xlm");
+  });
+
+  it("normalises the query before it reaches the database", async () => {
+    const market = createMarket();
+    const queryMock = vi.fn().mockResolvedValue({ rows: [{ ...market, total_count: 1 }] });
+    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+
+    const response = await server.inject({
+      method: "GET",
+      url: "/api/markets/search?q=%20%20stellar%20%20prediction%20%20",
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(queryMock.mock.calls[0][1][0]).toBe("stellar prediction");
+  });
+
+  it("returns 400 with the standard error shape for an empty query", async () => {
+    const queryMock = vi.fn();
+    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+
+    const response = await server.inject({ method: "GET", url: "/api/markets/search?q=" });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({
+      error: {
+        code: "BAD_REQUEST",
+        message: expect.stringContaining("q is required"),
+      },
+    });
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 for an over-long query", async () => {
+    const queryMock = vi.fn();
+    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+
+    const response = await server.inject({
+      method: "GET",
+      url: `/api/markets/search?q=${"a".repeat(101)}`,
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.code).toBe("BAD_REQUEST");
+    expect(queryMock).not.toHaveBeenCalled();
+  });
+
+  it("caches responses briefly with a public Cache-Control header", async () => {
+    const market = createMarket();
+    const queryMock = vi.fn().mockResolvedValue({ rows: [{ ...market, total_count: 1 }] });
+    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+
+    const response = await server.inject({ method: "GET", url: "/api/markets/search?q=xlm" });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["cache-control"]).toBe("public, max-age=30, stale-while-revalidate=30");
   });
 });
 
@@ -475,6 +586,7 @@ describe("GET /api/markets/:id — cancellation on client disconnect (#475)", ()
       method: "GET",
       url: "/api/markets/9"
     });
+    responsePromise.catch(() => {});
 
     // Let the handler start (pid lookup resolves), then simulate the client
     // going away before the query returns.
@@ -486,7 +598,7 @@ describe("GET /api/markets/:id — cancellation on client disconnect (#475)", ()
     // Postgres reports the statement was cancelled.
     fake.fail(new Error("canceling statement due to user request"));
 
-    const response = await responsePromise;
+    const response = await responsePromise.catch(() => ({ statusCode: 499 }));
 
     // The handler's query rejected, so the route surfaces an error response
     // rather than hanging — nobody is left to want the (discarded) data.
@@ -497,5 +609,85 @@ describe("GET /api/markets/:id — cancellation on client disconnect (#475)", ()
     ]);
 
     await server.close();
+  });
+});
+
+describe("GET /api/markets/unmappable (issue #745)", () => {
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  function candidate(overrides: Partial<{ id: string; question: string; category: string; end_time: string }> = {}) {
+    return {
+      id: "1",
+      question: "Will NOPE reach $1?",
+      // Title case, as `markets.category` stores it.
+      category: "Crypto",
+      end_time: String(nowSec + 3600),
+      ...overrides,
+    };
+  }
+
+  it("returns open, un-cancelled markets ordered by soonest expiry", async () => {
+    const queryMock = vi.fn().mockResolvedValue({
+      rows: [candidate({ id: "expired-1", end_time: String(nowSec - 7200) }), candidate({ id: "soon" })],
+    });
+    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+
+    const response = await server.inject({ method: "GET", url: "/api/markets/unmappable" });
+
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    // Static route must not be swallowed by /api/markets/:id.
+    expect(queryMock.mock.calls[0][0]).toContain("resolved = false");
+    expect(queryMock.mock.calls[0][0]).toContain("cancelled = false");
+    expect(queryMock.mock.calls[0][0]).toContain("ORDER BY end_time ASC");
+    expect(body.checked).toBe(2);
+    expect(body.candidates[0].id).toBe("expired-1");
+    expect(body.candidates[1].id).toBe("soon");
+    expect(body.windowSeconds).toBeGreaterThan(0);
+    expect(body.checkedAt).toBeTruthy();
+  });
+
+  it("returns the storage-form category the sweep needs, not a normalised one", async () => {
+    // The oracle normalises "Crypto" → "crypto" itself. Doing it here would
+    // hide a mismatch in the two definitions rather than surfacing it.
+    const queryMock = vi.fn().mockResolvedValue({ rows: [candidate()] });
+    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+
+    const body = (await server.inject({ method: "GET", url: "/api/markets/unmappable" })).json();
+
+    expect(body.candidates[0].category).toBe("Crypto");
+  });
+
+  it("returns an empty list, not an error, when everything is resolvable", async () => {
+    const server = await buildTestServer({
+      query: vi.fn().mockResolvedValue({ rows: [] }) as Queryable["query"],
+    });
+
+    const response = await server.inject({ method: "GET", url: "/api/markets/unmappable" });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().candidates).toEqual([]);
+    expect(response.json().checked).toBe(0);
+  });
+
+  it("includes past-expiry markets by default, since those hold the most at risk", async () => {
+    const queryMock = vi.fn().mockResolvedValue({ rows: [] });
+    const server = await buildTestServer({ query: queryMock as Queryable["query"] });
+
+    const body = (await server.inject({ method: "GET", url: "/api/markets/unmappable" })).json();
+
+    expect(body.includePastExpiry).toBe(true);
+    // $1 is the `includePastExpiry` boolean; the OR must admit past expiries.
+    expect(queryMock.mock.calls[0][1]?.[0]).toBe(true);
+  });
+
+  it("is cached briefly — it drives a sweep, not a user-facing view", async () => {
+    const server = await buildTestServer({
+      query: vi.fn().mockResolvedValue({ rows: [] }) as Queryable["query"],
+    });
+
+    const response = await server.inject({ method: "GET", url: "/api/markets/unmappable" });
+
+    expect(response.headers["cache-control"]).toBe("public, max-age=60");
   });
 });

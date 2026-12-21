@@ -2,7 +2,13 @@
 
 import React, { useState } from "react";
 import { FiShare2 } from "react-icons/fi";
-import SocialShareModal from "./SocialShareModal";
+import dynamic from "next/dynamic";
+import { t } from "@/i18n";
+
+const SocialShareModal = dynamic(
+  () => import("./SocialShareModal"),
+  { ssr: false }
+);
 
 interface ShareBetButtonProps {
   question: string;
@@ -28,7 +34,7 @@ export default function ShareBetButton({
         className="btn-secondary text-sm inline-flex items-center gap-2"
       >
         <FiShare2 className="w-4 h-4" />
-        Share your prediction
+        {t.share.button}
       </button>
       {isOpen && (
         <SocialShareModal

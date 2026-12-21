@@ -2,11 +2,12 @@ import type { FastifyInstance } from "fastify";
 import type { Redis } from "ioredis";
 import type { Pool } from "pg";
 import { getOrSet } from "../cache/cacheAside.js";
-import { statsKey } from "../cache/cacheKeys.js";
+import { statsKey, CACHE_TTLS } from "../cache/cacheKeys.js";
+import { cacheControlPublic } from "../cache/cacheControl.js";
 import { getGlobalStats, type Queryable } from "../db/stats.js";
 import { computeEtag, matchesIfNoneMatch } from "../lib/etag.js";
 
-const STATS_CACHE_TTL = 60;
+const STATS_CACHE_TTL = CACHE_TTLS.statsGlobal;
 
 export interface StatsResponse {
   totalMarkets: number;
@@ -30,10 +31,11 @@ const statsResponseSchema = {
 export function registerStatsRoutes(
   server: FastifyInstance,
   pool: Pool | Queryable,
-  redis?: Redis
+  redis?: Redis,
+  basePath = "/api",
 ): void {
   server.get(
-    "/api/stats",
+    `${basePath}/stats`,
     {
       schema: {
         summary: "Platform-wide aggregate stats",
@@ -63,6 +65,7 @@ export function registerStatsRoutes(
 
       const etag = computeEtag(stats);
       reply.header("ETag", etag);
+      reply.header("Cache-Control", cacheControlPublic(STATS_CACHE_TTL));
 
       if (matchesIfNoneMatch(request.headers["if-none-match"], etag)) {
         return reply.status(304).send();

@@ -17,7 +17,7 @@ for the full design.
 
 ## Stack
 
-- **Runtime:** Node.js 20+, TypeScript
+- **Runtime:** Node.js 22+, TypeScript
 - **HTTP:** Fastify
 - **DB:** PostgreSQL 16 (shared with the indexer)
 - **Cache:** Redis 7
@@ -29,18 +29,27 @@ for the full design.
 ```
 backend/
   src/
-    api/         route handlers (markets, leaderboard, stats, oracle)
-    db/          query layer (shared schema lives in ../db migrations)
-    cache/       Redis client + cache helpers
-    config/      env loading & validation
-    lib/         shared utilities
-    server.ts    Fastify bootstrap
+    api/         route handlers and colocated tests (*.test.ts)
+    db/          query layer and colocated tests (*.test.ts)
+    cache/       Redis client, cache helpers and colocated tests (*.test.ts)
+    config/      env loading, validation and colocated tests (*.test.ts)
+    lib/         shared utilities and colocated tests (*.test.ts)
+    server.ts    Fastify bootstrap and colocated test
     index.ts     entrypoint
-  test/
+  test/          shared test setup, helpers (setup.ts, db.ts, contract-helpers.ts) & load testing
   package.json
   tsconfig.json
   .env.example
 ```
+
+## Testing Convention
+
+All backend tests follow a single, unified convention:
+- **Colocation beside sources**: Tests live directly beside the modules they verify in `src/**/*.test.ts` (e.g. `src/api/markets.test.ts`, `src/db/markets.test.ts`, `src/lib/pagination.test.ts`).
+- **No separate `__tests__` directories**: Standalone test folders like `src/__tests__/` and `src/db/__tests__/` are deprecated and consolidated into colocated `*.test.ts` files.
+- **Shared test doubles & harnesses**: Global setup and database/bootstrap fixtures live in `src/test/` (e.g., `fakePool.ts`, `fakeRedis.ts`, `vitest.setup.ts`) and `test/` (e.g., `setup.ts`, `db.ts`).
+- **Vitest configuration**: Vitest is configured to run `include: ["src/**/*.test.ts"]`.
+
 
 ## Getting started
 
@@ -53,6 +62,10 @@ npm run dev                 # starts the API on :4000
 
 You need Postgres and Redis running locally (see
 [`infra/`](../infra) for a docker-compose that starts both).
+
+Worked client examples (listing markets, paging, ETags, rate limits, errors) live in
+[`../docs/API_EXAMPLES.md`](../docs/API_EXAMPLES.md). They are verified against a running instance with
+`IPREDICT_API_URL=http://127.0.0.1:4000 npm run examples:verify`.
 
 ## Endpoints
 
@@ -76,16 +89,24 @@ infrastructure, not part of the contract clients code against.
 | `/readyz` | `GET` | System | Readiness probe verifying DB (`pingDb`) & Redis (`pingRedis`) connectivity | No cache |
 | `/api/docs` | `GET` | System | OpenAPI 3.1 specification JSON generated via `@fastify/swagger` | Dynamic |
 | `/api/v1/profile/:address` | `GET` | Feature | User's bet history and leaderboard totals (`points`, `won_bets`, `lost_bets`) | DB query |
-| `/api/markets` | `GET` | Feature | List markets with status filter, category filter, sorting, and pagination | Redis cache (15s active / 30s default) |
-| `/api/markets/:id` | `GET` | Feature | Market details by positive integer ID | Redis cache (30s) |
-| `/api/leaderboard` | `GET` | Feature | Ranked player leaderboard sorted by points or bets with pagination | Redis cache (60s) |
-| `/api/stats` | `GET` | Feature | Global platform aggregate statistics (`totalMarkets`, `totalVolume`, `totalUsers`, `totalBets`) | Redis cache (60s) |
+| `/api/v1/profile/:address/claimable` | `GET` | Feature | Unclaimed winnings, rewards-only claims and cancelled-market refunds for an address (#1172) | Redis cache per address (60s), evicted by the indexer on claim events |
+| `/api/v1/profile/:address/referrals` | `GET` | Feature | Referral count, lifetime earnings and a page of referred addresses, matching the registry getters (#1173) | DB query (no-store) |
+| `/api/v1/markets` | `GET` | Feature | List markets with status filter, category filter, sorting, and pagination | Redis cache (15s active / 30s default) |
+| `/api/v1/markets/:id` | `GET` | Feature | Market details by positive integer ID | Redis cache (30s) |
+| `/api/v1/leaderboard` | `GET` | Feature | Ranked player leaderboard sorted by points or bets with pagination | Redis cache (60s) |
+| `/api/v1/stats` | `GET` | Feature | Global platform aggregate statistics (`totalMarkets`, `totalVolume`, `totalUsers`, `totalBets`) | Redis cache (60s) |
+| `/api/v1/categories` | `GET` | Feature | Every market category with open and total market counts (#1174) | Redis cache (300s), evicted on market create/resolve/cancel |
+
+The unversioned `/api/markets*`, `/api/leaderboard`, `/api/stats` and
+`/api/categories` paths still answer as **deprecated aliases** until
+2027-06-30: identical bodies plus `Deprecation`, `Sunset` and
+`Link: <…>; rel="successor-version"` headers (#1175, `src/api/versioning.ts`).
 
 #### Target / Planned Endpoints (Phase 2 & Oracle Workflows)
 
 | Endpoint | Method | Category | Description | Auth / Security |
 | --- | --- | --- | --- | --- |
-| `/api/markets/:id/bets` | `GET` | Feature | Paginated list of bets placed on a specific market | Public |
+| `/api/v1/markets/:id/bets` | `GET` | Feature | Paginated list of bets placed on a specific market | Public |
 | `/api/oracle/submit` | `GET` / `POST` | Oracle | Outcome submission by authorized oracle providers | Bearer Token (`oracleApiKey`) |
 
 ---
@@ -166,7 +187,7 @@ infrastructure, not part of the contract clients code against.
   ```
 
 #### 5. List Markets
-- **Route**: `GET /api/markets`
+- **Route**: `GET /api/v1/markets`
 - **Description**: Fetch prediction markets with query filtering, sorting, and pagination. Served via cache-aside Redis.
 - **Query Parameters**:
   - `filter` (enum: `active` | `resolved` | `ended` | `cancelled` | `all`, default: `all`)
@@ -203,7 +224,7 @@ infrastructure, not part of the contract clients code against.
   ```
 
 #### 6. Market Detail
-- **Route**: `GET /api/markets/:id`
+- **Route**: `GET /api/v1/markets/:id`
 - **Description**: Retrieves single market record by positive integer ID.
 - **Parameters**:
   - `id` (path, string): Positive integer market ID.
@@ -220,7 +241,7 @@ infrastructure, not part of the contract clients code against.
   ```
 
 #### 7. Leaderboard Rankings
-- **Route**: `GET /api/leaderboard`
+- **Route**: `GET /api/v1/leaderboard`
 - **Description**: Paginated list of top players ranked by points or bet count.
 - **Query Parameters**:
   - `offset` (integer $\ge 0$, default: `0`)
@@ -244,7 +265,7 @@ infrastructure, not part of the contract clients code against.
   ```
 
 #### 8. Global Platform Statistics
-- **Route**: `GET /api/stats`
+- **Route**: `GET /api/v1/stats`
 - **Description**: Aggregate platform metrics including total markets, volume, distinct users, and bets.
 - **Time Complexity**: $O(1)$ on Redis cache hit; aggregate DB query (60s TTL).
 - **Response `200 OK`**:
@@ -258,7 +279,7 @@ infrastructure, not part of the contract clients code against.
   ```
 
 #### 9. Market Bets (Target / Planned)
-- **Route**: `GET /api/markets/:id/bets`
+- **Route**: `GET /api/v1/markets/:id/bets`
 - **Description**: Paginated list of bets placed on a specific market.
 - **Query Parameters**: `page`, `limit`.
 
@@ -316,3 +337,46 @@ on a machine with no Postgres running (there's no CI wired up yet — see
 2. Comment to claim it.
 3. Branch off `implementation-drips`, implement, open a PR back to
    `implementation-drips`.
+
+## OpenAPI contract snapshot
+
+The generated spec is snapshotted in `src/api/__snapshots__/openapi.spec.json`
+and checked by `src/api/openapi.test.ts`. Keys are sorted and the file is
+pretty-printed, so a changed route schema shows up as an ordinary line diff in
+the pull request — read it: that diff *is* the change to the contract clients
+depend on.
+
+If the test fails and the change is unintended, fix the route schema. If the
+change is intentional:
+
+```bash
+cd backend
+npm run test:openapi:update   # regenerates the snapshot
+git diff src/api/__snapshots__/openapi.spec.json   # review the contract change
+```
+
+Commit the updated snapshot with the schema change, and call out breaking
+changes (removed paths/fields, tightened types) in the PR description.
+
+## OpenAPI response contracts
+
+Run from the repository root after `npm ci` and
+`npm run build --workspace=@ipredict/shared`:
+
+```bash
+npm run test:contract --workspace=ipredict-backend
+```
+
+The suite uses the production `buildServer` and generated OpenAPI 3.1 document.
+All 16 documented operations have a response validated with AJV 2020, including
+oracle authentication failures. Database queries and dependency probes use test
+doubles; route handlers, query modules, serialization, and error handling remain
+real. The route inventory assertion requires a new case whenever an operation is
+added. Existing frontend shape contracts remain in `src/api/frontend-contract.test.ts`.
+
+Every exercised response is compared recursively with its handler payload captured
+before serialization. Mutation tests add an undeclared field to market and bet rows
+and prove the preservation check fails when Fastify strips it. Additional helper
+tests cover nested references, missing fields, invalid types, nulls, and nested arrays.
+Validators are cached per immutable specification. These checks do not replace
+PostgreSQL/Redis integration tests or establish performance/memory guarantees.

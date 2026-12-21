@@ -3,7 +3,10 @@ import { LEADERBOARD_CONTRACT_ID } from "@/config/network";
 import { simulateTransaction, getSimulationSource } from "@/services/soroban";
 import { getDisplayName } from "@/services/referral";
 import * as cache from "@/services/cache";
+import { createLogger } from "@/utils/logger";
 import type { PlayerStats } from "@/types";
+
+const log = createLogger("leaderboard");
 
 // ── Cache keys & TTLs ────────────────────────────────────────────────────────
 
@@ -77,9 +80,14 @@ async function batchAll<T>(
  * For the leaderboard UI, use offset=0 and limit=20 to get the first page,
  * or call getTopPlayersAll() to fetch all pages sequentially.
  */
+export interface GetTopPlayersOptions {
+  throwOnError?: boolean;
+}
+
 export async function getTopPlayers(
   limit: number = PAGE_SIZE,
-  offset: number = 0
+  offset: number = 0,
+  options: GetTopPlayersOptions = {}
 ): Promise<PlayerStats[]> {
   const pageLimit = Math.min(limit, PAGE_SIZE);
   const cacheKey = CACHE_TOP_PLAYERS(offset, pageLimit);
@@ -146,7 +154,12 @@ export async function getTopPlayers(
     cache.set(cacheKey, players, LEADERBOARD_TTL);
     return players;
   } catch (err) {
-    console.error("[iPredict] getTopPlayers error:", err);
+    log.error("getTopPlayers failed", { err });
+    if (options.throwOnError) {
+      throw new Error(
+        err instanceof Error ? err.message : "Failed to load top players"
+      );
+    }
     return [];
   }
 }

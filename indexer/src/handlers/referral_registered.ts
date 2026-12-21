@@ -1,4 +1,4 @@
-import { referralRegisteredPayloadSchema, type ReferralRegisteredPayload } from "../schemas.js";
+import { parseEventPayload, type ReferralRegisteredPayload } from "../schemas.js";
 import { invalidateLeaderboardCache } from "../cache.js";
 import type { DbClient, DecodedContractEvent, RedisClient } from "../types.js";
 import { insertProcessedEvent } from "./idempotency.js";
@@ -13,7 +13,7 @@ export function decodeReferralRegisteredEvent(
     throw new Error(`Unexpected event topic: ${String(domain)}:${String(action)}`);
   }
 
-  return referralRegisteredPayloadSchema.parse(event.data);
+  return parseEventPayload("referral_registered", event.data);
 }
 
 export async function handleReferralRegisteredEvent(
@@ -56,6 +56,17 @@ export async function handleReferralRegisteredEvent(
        SET points = leaderboard.points + EXCLUDED.points,
            updated_at = NOW()`,
       [payload.referrer, payload.referrer_points],
+    );
+
+    // Durable referral fact for GET /api/v1/profile/:address/referrals (#1173).
+    // `events` rows are archived and eventually purged, so the per-referrer
+    // count the registry keeps (`get_referral_count`) lives here instead. A
+    // user registers once, so the referee is the key and a replay is a no-op.
+    await db.query(
+      `INSERT INTO referrals (referee, referrer, ledger_seq, joined_at)
+       VALUES ($1, $2, $3, NOW())
+       ON CONFLICT (referee) DO NOTHING`,
+      [payload.user, payload.referrer, event.ledger],
     );
   }
 

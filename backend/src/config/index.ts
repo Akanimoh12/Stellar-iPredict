@@ -1,10 +1,19 @@
 import { z } from "zod";
+import { ConfigError, parseExpectedWasmHashes } from "@ipredict/shared";
 import { parseCorsOrigins } from "../lib/cors.js";
 import {
   OracleApiKeyConfigError,
   parseOracleApiKeys,
   type OracleCredential,
 } from "./oracleApiKeys.js";
+
+// Blank `KEY=` lines from .env.example read as unset, not as invalid values.
+const blankAsUnset = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((v) => (v === "" ? undefined : v), schema.optional());
+
+const optionalBool = blankAsUnset(z.enum(["true", "false"])).transform((v) =>
+  v === undefined ? undefined : v === "true",
+);
 
 export const envSchema = z.object({
   DATABASE_URL: z
@@ -44,6 +53,23 @@ export const envSchema = z.object({
     .enum(["development", "test", "production"])
     .optional()
     .default("development"),
+  // Serve the OpenAPI spec at /api/docs (#603). Unset means on in development
+  // and test, off in production — production exposure must be opted into.
+  OPENAPI_PUBLIC: optionalBool,
+  // Contract integrity (#610). EXPECTED_WASM_HASHES is `contractId=sha256hex`
+  // pairs, comma-separated; checked against SOROBAN_RPC_URL at startup.
+  SOROBAN_RPC_URL: blankAsUnset(z.string().url()),
+  MARKET_CONTRACT_ID: blankAsUnset(z.string().min(1)),
+  TOKEN_CONTRACT_ID: blankAsUnset(z.string().min(1)),
+  REFERRAL_CONTRACT_ID: blankAsUnset(z.string().min(1)),
+  LEADERBOARD_CONTRACT_ID: blankAsUnset(z.string().min(1)),
+  EXPECTED_WASM_HASHES: blankAsUnset(z.string()).superRefine((v, ctx) => {
+      try {
+        parseExpectedWasmHashes(v);
+      } catch (error) {
+        ctx.addIssue({ code: "custom", message: (error as Error).message });
+      }
+    }),
   // Request timeouts (issue #474)
   REQUEST_TIMEOUT_MS: z
     .string()
@@ -77,6 +103,10 @@ export const envSchema = z.object({
     .optional()
     .transform((v) => (v !== undefined ? Number(v) : 600))
     .pipe(z.number().int().positive()),
+  ORACLE_API_KEY: z
+    .string({ message: "ORACLE_API_KEY is required" })
+    .min(1, "ORACLE_API_KEY is required"),
+  ORACLE_API_KEYS: z.string().optional(),
   // Minimum bond required for oracle submissions (in XLM)
   SUBMITTER_BOND_XLM: z
     .string()
@@ -91,25 +121,67 @@ export const envSchema = z.object({
   ORACLE_IDEMPOTENCY_RETENTION_SEC: z
     .string()
     .optional()
-    .transform((v) => (v !== undefined ? Number(v) : 3600))
+    .transform((v) => (v !== undefined ? Number(v) : 86400))
     .pipe(z.number().int().positive()),
-  REGISTERED_ORACLE_PROVIDERS: z.string().optional(),
-  /**
-   * Per-provider oracle credentials (issue #429).
-   *
-   * Plural, matching `.env.example` and the docs — the code previously read a
-   * singular `ORACLE_API_KEY` that no example ever mentioned. Parsed and
-   * validated below rather than here so the failure message can explain the
-   * format instead of printing a Zod issue path.
-   */
-  ORACLE_API_KEYS: z.string().optional(),
-  /** Legacy singular name, accepted only to produce a clear migration error. */
-  ORACLE_API_KEY: z.string().optional(),
+  // Oracle authentication-failure spike detection (issue #576). The baseline
+  // is `MIN_COUNT` failures within `WINDOW_SEC`; failures spread across
+  // `DISTINCT_SOURCES` or more client origins read as distributed guessing
+  // rather than one misconfigured provider. `COOLDOWN_SEC` bounds how often a
+  // sustained spike re-alerts.
+  ORACLE_AUTH_FAILURE_WINDOW_SEC: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 300))
+    .pipe(z.number().int().positive()),
+  ORACLE_AUTH_FAILURE_MIN_COUNT: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 10))
+    .pipe(z.number().int().positive()),
+  ORACLE_AUTH_FAILURE_DISTINCT_SOURCES: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 5))
+    .pipe(z.number().int().positive()),
+  ORACLE_AUTH_FAILURE_COOLDOWN_SEC: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 300))
+    .pipe(z.number().int().positive()),
+  // Comma-separated list of API keys that qualify for the authenticated
+  // rate-limit tier.  Used by the rate-limiter to verify that a Bearer or
+  // X-API-Key credential is genuine before elevating the caller (#485).
+  API_KEYS: z
+    .string()
+    .optional()
+    .default("")
+    .transform((v) =>
+      v
+        .split(",")
+        .map((k) => k.trim())
+        .filter((k) => k.length > 0),
+    ),
+  // Comma-separated CIDR ranges of trusted reverse proxies.  When set,
+  // Fastify's `trustProxy` is configured with this list so that
+  // X-Forwarded-For is only honoured when the immediate peer is a known
+  // proxy — preventing clients from spoofing their address (#485).
+  // When empty (and NODE_ENV !== "test"), defaults to loopback ranges.
+  TRUSTED_PROXIES: z
+    .string()
+    .optional()
+    .default("")
+    .transform((v) =>
+      v
+        .split(",")
+        .map((c) => c.trim())
+        .filter((c) => c.length > 0),
+    ),
 });
 
 type EnvConfig = z.infer<typeof envSchema>;
 
-export interface Config extends EnvConfig {
+export interface Config extends Omit<EnvConfig, "OPENAPI_PUBLIC"> {
+  OPENAPI_PUBLIC: boolean;
   oracleApiKeys: OracleCredential[];
 }
 
@@ -129,12 +201,19 @@ export function loadConfig(): Config {
   if (cached) return cached;
   if (cachedError) throw cachedError;
 
-  const result = envSchema.safeParse(process.env);
+  const envToParse = {
+    ...process.env,
+    ...(process.env.ORACLE_API_KEYS && !process.env.ORACLE_API_KEY
+      ? { ORACLE_API_KEY: "per-provider-keys" }
+      : {}),
+    ...(process.env.NODE_ENV !== "production" && !process.env.ORACLE_API_KEY && !process.env.ORACLE_API_KEYS
+      ? { ORACLE_API_KEY: "dev-oracle-key" }
+      : {}),
+  };
+
+  const result = envSchema.safeParse(envToParse);
   if (!result.success) {
-    const issues = result.error.issues
-      .map((i) => `  ${i.path.join(".")}: ${i.message}`)
-      .join("\n");
-    cachedError = new Error(`[ipredict-backend] invalid configuration:\n${issues}`);
+    cachedError = new ConfigError("ipredict-backend", result.error.issues);
     throw cachedError;
   }
 
@@ -142,22 +221,30 @@ export function loadConfig(): Config {
   try {
     oracleApiKeys = parseOracleApiKeys({
       raw: result.data.ORACLE_API_KEYS,
-      legacyRaw: result.data.ORACLE_API_KEY,
+      legacyRaw:
+        result.data.ORACLE_API_KEY === "per-provider-keys"
+          ? undefined
+          : result.data.ORACLE_API_KEY,
       nodeEnv: result.data.NODE_ENV,
       warn: (message) =>
         process.stderr.write(`[ipredict-backend] ${message}\n`),
     });
   } catch (error) {
+    // Throw, never exit: the entrypoint reports the failure (issue #631).
     if (error instanceof OracleApiKeyConfigError) {
-      process.stderr.write(
-        `[ipredict-backend] invalid configuration:\n  ${error.message}\n`,
-      );
-      process.exit(1);
+      cachedError = new ConfigError("ipredict-backend", [
+        { path: [], message: error.message },
+      ]);
+      throw cachedError;
     }
     throw error;
   }
 
-  cached = { ...result.data, oracleApiKeys };
+  cached = {
+    ...result.data,
+    OPENAPI_PUBLIC: result.data.OPENAPI_PUBLIC ?? result.data.NODE_ENV !== "production",
+    oracleApiKeys,
+  };
   return cached;
 }
 

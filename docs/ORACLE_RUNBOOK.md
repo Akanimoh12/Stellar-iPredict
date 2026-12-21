@@ -1,13 +1,74 @@
 # Oracle Operations Runbook
 
+> **Responding to an `oracle.monitor.market_stuck` alert?** Start with the
+> [Stuck Market Runbook](../oracle/docs/STUCK_MARKET_RUNBOOK.md).
+>
+> **Looking for the full alert → runbook map?** See the
+> [Runbook Index](./RUNBOOK_INDEX.md). This file is the single merged index of
+> the overlapping oracle runbooks (#977).
+
 > End-to-end operational procedures for the iPredict oracle system — council
 > resolution (Phase 1.5) and optimistic oracle (Phase 2).
 >
 > **Target audience:** operators, on-call engineers, council members.
 >
-> **Source of truth:** `contracts/prediction_market/src/lib.rs` (constants),  
+> **Source of truth:** `contracts/prediction_market/src/lib.rs` (constants),
 > `oracle/src/` (off-chain services), `oracle_submissions` / `council_votes`
 > tables (DB).
+
+## Single index of overlapping runbooks (#977)
+
+Six documents describe the same oracle system and used to overlap. This table
+is the merged map: pick the **canonical** column and ignore the rest for that
+topic. Where a secondary file still repeats content, treat the canonical
+source as binding.
+
+### Documents
+
+| File | Role |
+|---|---|
+| **this file** (`docs/ORACLE_RUNBOOK.md`) | Merged overview + index (architecture, constants, state machine) |
+| [`docs/ORACLE_AND_BACKEND.md`](ORACLE_AND_BACKEND.md) | Backend/API integration, RPC, env, deployment cross-cut |
+| [`oracle/docs/OPTIMISTIC_ORACLE_RUNBOOK.md`](../oracle/docs/OPTIMISTIC_ORACLE_RUNBOOK.md) | Bonded submit / challenge / finalize procedures |
+| [`oracle/docs/COUNCIL_RUNBOOK.md`](../oracle/docs/COUNCIL_RUNBOOK.md) | Council voting, severity, ambiguous tallies, incident response |
+| [`oracle/docs/COUNCIL_FLOW_RUNBOOK.md`](../oracle/docs/COUNCIL_FLOW_RUNBOOK.md) | Manual council flow (QA / testnet only) |
+| [`oracle/docs/STUCK_MARKET_RUNBOOK.md`](../oracle/docs/STUCK_MARKET_RUNBOOK.md) | Primary on-call for `oracle.monitor.market_stuck` |
+
+### Coverage matrix (canonical source bolded)
+
+| Topic | Canonical | Also mentions (do not treat as source) |
+|---|---|---|
+| Architecture & state machine | **this file** | ORACLE_AND_BACKEND, OPTIMISTIC_ORACLE_RUNBOOK |
+| Contract constants (bonds, windows) | **this file** (`lib.rs`) | COUNCIL_RUNBOOK, OPTIMISTIC_ORACLE_RUNBOOK |
+| Submit / challenge / finalize steps | **OPTIMISTIC_ORACLE_RUNBOOK** | this file § Phase 2, COUNCIL_FLOW_RUNBOOK |
+| Council voting & quorum | **COUNCIL_RUNBOOK** | this file § Phase 1.5, COUNCIL_FLOW_RUNBOOK |
+| Escalated dispute / council window | **COUNCIL_FLOW_RUNBOOK** | COUNCIL_RUNBOOK, OPTIMISTIC_ORACLE_RUNBOOK |
+| Stuck market first response | **STUCK_MARKET_RUNBOOK** | this file, COUNCIL_RUNBOOK |
+| Bond spend / bond reconciliation | **OPTIMISTIC_ORACLE_RUNBOOK** | COUNCIL_RUNBOOK |
+| Ambiguous tallies & manual review | **COUNCIL_RUNBOOK** | this file |
+| Monitoring & alert thresholds | **this file § Monitoring** + [RUNBOOK_INDEX](RUNBOOK_INDEX.md) | ORACLE_AND_BACKEND |
+| Backend/API + oracle integration | **ORACLE_AND_BACKEND** | this file |
+| Secret / key rotation | [`SECRET-ROTATION.md`](SECRET-ROTATION.md) | ORACLE_AND_BACKEND |
+
+### How to use this index
+
+1. Alert fires → [RUNBOOK_INDEX](RUNBOOK_INDEX.md) row names the procedure.
+2. Procedure is in the **canonical** file from the matrix above.
+3. Background / architecture questions → this file.
+4. Do **not** copy steps from a secondary column; if they disagree with the
+   canonical file, the canonical file wins.
+
+---
+
+## Overview (canonical: this file)
+
+End-to-end operational procedures for the iPredict oracle system — council
+resolution (Phase 1.5) and optimistic oracle (Phase 2).
+---|---|
+> | [`oracle/docs/STUCK_MARKET_RUNBOOK.md`](../oracle/docs/STUCK_MARKET_RUNBOOK.md) | Primary on-call procedure for `oracle.monitor.market_stuck` |
+> | [`oracle/docs/COUNCIL_RUNBOOK.md`](../oracle/docs/COUNCIL_RUNBOOK.md) | Council voting, severity levels, incident response |
+> | [`oracle/docs/OPTIMISTIC_ORACLE_RUNBOOK.md`](../oracle/docs/OPTIMISTIC_ORACLE_RUNBOOK.md) | Bonded oracle: submit, challenge, finalize |
+> | [`oracle/docs/COUNCIL_FLOW_RUNBOOK.md`](../oracle/docs/COUNCIL_FLOW_RUNBOOK.md) | Manual council flow (QA / testnet) |
 
 ---
 
@@ -419,7 +480,36 @@ const tx = new TransactionBuilder(sourceAccount, { fee: "100000", networkPassphr
 | `CouncilWindowExceeded` | Escalated market > 72 h without ruling | `council-inactivity-monitor.ts` |
 | `ConflictingSubmissions` | Two adapters return opposite outcomes at high confidence | `conflict-detection.ts` |
 | `SubmitFailed` | Submission failed after all retries | `submit-with-retry.ts` |
+| `SorobanRpcCircuitBreakerOpen` | Shared RPC breaker opened after 3 exhausted retry budgets | `aggregator/rpc-circuit-breaker.ts` |
 | `AggregatorDown` | Aggregator process not running | Infrastructure monitor |
+
+Both retry paths in the oracle — `adapters/httpRetry.ts` (provider HTTP
+calls) and `aggregator/submit-with-retry.ts` (on-chain submissions) — use the
+shared retry utility in `@ipredict/shared` (issue #641). The backoff curve, the
+jitter and the rule that decides retryability from the failure's type are the
+same everywhere; each call site only states its own budget.
+
+### Soroban RPC circuit breaker (issue #637)
+
+The oracle and indexer share the same circuit breaker state machine in
+`shared/src/circuitBreaker.ts`. After three consecutive exhausted retry
+budgets, the breaker opens and on-chain submissions fail fast (logged, not
+reported as a second `SubmitFailed` alert). One probe is admitted every
+`RPC_CIRCUIT_RESET_TIMEOUT_MS` (default 30s); a success closes the breaker, a
+failure re-opens it with a fresh window. `ALERT_WEBHOOK_URL` receives a SEV2
+`oracle.aggregator.circuit_breaker_open` alert on each opening. Metrics are
+exported as `soroban_rpc_circuit_breaker_state{service="oracle"}` (0 closed,
+1 half-open, 2 open) plus `..._opens_total` and `..._rejections_total`.
+
+### Heap trends (issue #635)
+
+`GET /metrics` on the aggregator metrics port also exports the trend-based heap
+series `process_heap_growth_bytes_per_hour` and
+`process_heap_sustained_growth`. `GET /debug/heap` returns the current
+assessment as JSON; `POST /debug/heap-snapshot` captures a V8 snapshot to
+`HEAP_SNAPSHOT_DIR`. See [`MEMORY_LEAK_PREVENTION.md`](MEMORY_LEAK_PREVENTION.md)
+for the alert thresholds and the list of structures to inspect before
+restarting a leaking process.
 
 Webhook alerts POST JSON to `FINALIZE_WEBHOOK_URL`. A webhook failure is
 logged and swallowed — it never blocks the poll loop.
@@ -637,7 +727,7 @@ Every state transition publishes a typed event. Topics are
 ## See Also
 
 - [`docs/ORACLE_AND_BACKEND.md`](./ORACLE_AND_BACKEND.md) — full architecture, bond constants, event schema
-- [`oracle/src/OPTIMISTIC_ORACLE_RUNBOOK.md`](../oracle/src/OPTIMISTIC_ORACLE_RUNBOOK.md) — optimistic oracle operational detail
+- [`oracle/docs/OPTIMISTIC_ORACLE_RUNBOOK.md`](../oracle/docs/OPTIMISTIC_ORACLE_RUNBOOK.md) — optimistic oracle operational detail
 - [`oracle/docs/COUNCIL_RUNBOOK.md`](../oracle/docs/COUNCIL_RUNBOOK.md) — council vote flow and audit export
 - [`oracle/src/ORACLE_SECURITY_CHECKLIST.md`](../oracle/src/ORACLE_SECURITY_CHECKLIST.md) — PR review checklist for oracle changes
 - [`oracle/test/`](../oracle/test/) — unit tests for all oracle components

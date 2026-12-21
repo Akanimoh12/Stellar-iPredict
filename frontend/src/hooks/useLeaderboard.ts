@@ -122,7 +122,7 @@ export function useLeaderboard(
       // The contract only records points/won/lost on claim, so without (2) a
       // brand-new bettor would be invisible and their total-bet count would be 0.
       const [topPlayers, bettorPlayers] = await Promise.all([
-        getTopPlayers(50),
+        getTopPlayers(50, 0, { throwOnError: true }),
         buildFromMarketBettors(),
       ]);
 
@@ -173,7 +173,7 @@ export function useLeaderboard(
     return () => {
       mountedRef.current = false;
     };
-  }, [fetchData]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fetchData]);
 
   // Auto-poll while visible (silent). Pauses when the tab is hidden.
   useVisiblePoll(() => {

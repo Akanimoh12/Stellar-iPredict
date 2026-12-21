@@ -1,0 +1,14 @@
+# Committed SHA-256 manifest of the reproducible WASM builds for every
+# contract crate (issue #1168). One line per crate:
+#   <crate> <sha256-hex-of-built-wasm>   — pinned
+#   <crate> UNPINNED                     — not yet pinned; CI warns only
+#
+# Regenerate after a contract change with, from contracts/:
+#   cargo build --release --target wasm32-unknown-unknown --workspace
+#   sha256sum target/wasm32-unknown-unknown/release/*.wasm
+# and commit the updated hashes together with the source change. CI fails the
+# build when a pinned hash no longer matches the pinned toolchain build.
+ipredict_token UNPINNED
+leaderboard UNPINNED
+prediction_market UNPINNED
+referral_registry UNPINNED

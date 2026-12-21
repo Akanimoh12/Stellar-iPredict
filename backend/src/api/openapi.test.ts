@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { buildServer } from "@/server";
-import { DOCS_ROUTE, OPENAPI_VERSION, buildOpenApiDocument } from "@/api/openapi";
+import { DOCS_ROUTE, INTERNAL_ROUTES, OPENAPI_VERSION, buildOpenApiDocument } from "@/api/openapi";
 import { createFakePool } from "../test/fakePool.js";
 
 interface OpenApiDocument {
@@ -45,6 +45,31 @@ describe("buildOpenApiDocument", () => {
       type: "http",
       scheme: "bearer",
     });
+  });
+});
+
+describe("spec exposure (#603)", () => {
+  it("never documents internal routes", async () => {
+    const spec = await fetchSpec();
+
+    for (const url of INTERNAL_ROUTES) {
+      expect(spec.paths[url], `${url} must not be in the published spec`).toBeUndefined();
+    }
+  });
+
+  it("keeps internal routes reachable", async () => {
+    server = buildServer({ corsOrigins: [], pool: createFakePool() });
+    await server.ready();
+
+    expect(server.registeredRoutes.some((r) => r.url === "/readyz")).toBe(true);
+  });
+
+  it("does not serve the spec when exposure is off", async () => {
+    server = buildServer({ corsOrigins: [], pool: createFakePool(), exposeDocs: false });
+
+    const res = await server.inject({ method: "GET", url: DOCS_ROUTE });
+
+    expect(res.statusCode).toBe(404);
   });
 });
 
@@ -98,15 +123,16 @@ describe("GET /api/docs", () => {
     // route present in `registeredRoutes` but missing from `spec.paths`.
     server = buildServer({ corsOrigins: [], pool: createFakePool() });
 
-    const routeTable = server.registeredRoutes;
-    expect(routeTable.length).toBeGreaterThan(0);
-
     const res = await server.inject({ method: "GET", url: DOCS_ROUTE });
     expect(res.statusCode).toBe(200);
     const spec = res.json() as OpenApiDocument;
 
+    const routeTable = server.registeredRoutes;
+    expect(routeTable.length).toBeGreaterThan(0);
+
     const missing: string[] = [];
     for (const { method, url } of routeTable) {
+      if (INTERNAL_ROUTES.has(url)) continue;
       // Fastify route URLs use `:param`; OpenAPI/Swagger paths use `{param}`.
       const openApiPath = url.replace(/:([A-Za-z0-9_]+)/g, "{$1}");
       const pathItem = spec.paths[openApiPath];
@@ -191,5 +217,35 @@ describe("GET /api/docs", () => {
         }
       }
     }
+  });
+});
+
+/**
+ * Recursively sorts object keys so the snapshot only changes when the contract
+ * does. Arrays keep their order: element order (e.g. `required`, `tags`) can be
+ * meaningful, and reordering them is a real, reviewable change.
+ */
+function sortKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeys);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([k, v]) => [k, sortKeys(v)]),
+    );
+  }
+  return value;
+}
+
+describe("OpenAPI contract snapshot", () => {
+  it("matches the checked-in specification", async () => {
+    const spec = await fetchSpec();
+
+    // One JSON property per line in a plain file, so a contract change shows up
+    // as a normal line diff in the PR. To accept an intentional change run
+    // `npm run test:openapi:update` and commit the updated file (see README).
+    await expect(`${JSON.stringify(sortKeys(spec), null, 2)}\n`).toMatchFileSnapshot(
+      "./__snapshots__/openapi.spec.json",
+    );
   });
 });

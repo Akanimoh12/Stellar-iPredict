@@ -27,6 +27,8 @@ const MANAGED_TABLES = [
   "oracle_submissions",
   "oracle_providers",
   "events",
+  "referral_earnings",
+  "referrals",
   "bets",
   "leaderboard",
   "markets",

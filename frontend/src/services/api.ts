@@ -74,6 +74,46 @@ export interface ProfileResponse {
   lost_bets: number;
 }
 
+export interface MarketCategoryCount {
+  name: string;
+  openMarkets: number;
+  totalMarkets: number;
+}
+
+export interface CategoriesResponse {
+  categories: MarketCategoryCount[];
+}
+
+export interface ClaimablePosition {
+  market_id: string;
+  question: string;
+  /** winnings: XLM payout; rewards: points/tokens only; refund: cancelled market. */
+  kind: "winnings" | "rewards" | "refund";
+  /** XLM, 7 decimal places. */
+  amount: string;
+  resolved_at: string | null;
+}
+
+export interface ClaimableResponse {
+  claimable: ClaimablePosition[];
+  total: number;
+}
+
+export interface ReferralsQuery {
+  page?: number;
+  limit?: number;
+}
+
+export interface ReferralsResponse {
+  referralCount: number;
+  totalEarnings: string;
+  totalEarningsStroops: string;
+  referrals: { address: string; joined_at: string }[];
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly body: unknown;
@@ -96,6 +136,12 @@ export class ApiError extends Error {
  */
 export const USE_BACKEND_API =
   process.env.NEXT_PUBLIC_USE_BACKEND_API === "true";
+
+/**
+ * Every backend route is versioned (#1175). The unversioned `/api/...` paths
+ * still answer, with Deprecation/Sunset headers, until their sunset date.
+ */
+export const API_V1 = "/api/v1";
 
 export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(
   /\/$/,
@@ -154,38 +200,59 @@ export interface ApiDataSource {
   getLeaderboard(query?: LeaderboardQuery): Promise<LeaderboardResponse>;
   getStats(): Promise<PlatformStats>;
   getProfile(address: string): Promise<ProfileResponse>;
+  getCategories(): Promise<CategoriesResponse>;
+  getClaimable(address: string): Promise<ClaimableResponse>;
+  getReferrals(address: string, query?: ReferralsQuery): Promise<ReferralsResponse>;
 }
 
 function createDataSource(useBackend: boolean): ApiDataSource {
   return {
     getMarkets(query = {}) {
       return request<MarketsResponse>(
-        `/api/markets${queryString(query)}`,
+        `${API_V1}/markets${queryString({ ...query })}`,
         useBackend
       );
     },
 
     getMarket(id) {
       return request<Market>(
-        `/api/markets/${encodeURIComponent(String(id))}`,
+        `${API_V1}/markets/${encodeURIComponent(String(id))}`,
         useBackend
       );
     },
 
     getLeaderboard(query = {}) {
       return request<LeaderboardResponse>(
-        `/api/leaderboard${queryString(query)}`,
+        `${API_V1}/leaderboard${queryString({ ...query })}`,
         useBackend
       );
     },
 
     getStats() {
-      return request<PlatformStats>("/api/stats", useBackend);
+      return request<PlatformStats>(`${API_V1}/stats`, useBackend);
     },
 
     getProfile(address) {
       return request<ProfileResponse>(
-        `/api/v1/profile/${encodeURIComponent(address)}`,
+        `${API_V1}/profile/${encodeURIComponent(address)}`,
+        useBackend
+      );
+    },
+
+    getCategories() {
+      return request<CategoriesResponse>(`${API_V1}/categories`, useBackend);
+    },
+
+    getClaimable(address) {
+      return request<ClaimableResponse>(
+        `${API_V1}/profile/${encodeURIComponent(address)}/claimable`,
+        useBackend
+      );
+    },
+
+    getReferrals(address, query = {}) {
+      return request<ReferralsResponse>(
+        `${API_V1}/profile/${encodeURIComponent(address)}/referrals${queryString({ ...query })}`,
         useBackend
       );
     },

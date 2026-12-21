@@ -34,7 +34,7 @@ export {
 
 export { RedisSlidingWindowStore } from "./rateLimiterRedis.js";
 export { NegativeCache, NEGATIVE_CACHE_TTL_MS } from "./negativeCache.js";
-export { getOrSet, withSingleFlight } from "./cacheAside.js";
+export { getOrSet, warmCacheKey, withSingleFlight } from "./cacheAside.js";
 export {
   CACHE_NAMESPACES,
   cacheNamespaceOf,

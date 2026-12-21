@@ -87,7 +87,7 @@ const marketsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 
-const marketResponseSchema = {
+export const marketResponseSchema = {
   type: "object",
   additionalProperties: false,
   properties: {
@@ -122,6 +122,18 @@ const marketResponseSchema = {
     "created_at",
     "updated_at",
   ],
+} as const;
+
+export const marketsListResponseSchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    markets: { type: "array", items: marketResponseSchema },
+    total: { type: "number" },
+    page: { type: "number" },
+    limit: { type: "number" },
+  },
+  required: ["markets", "total", "page", "limit"],
 } as const;
 
 const oddsResponseSchema = {
@@ -246,17 +258,7 @@ export function createMarketsRoutes(
           },
         },
         response: {
-          200: {
-            type: "object",
-            additionalProperties: false,
-            properties: {
-              markets: { type: "array", items: marketResponseSchema },
-              total: { type: "number" },
-              page: { type: "number" },
-              limit: { type: "number" },
-            },
-            required: ["markets", "total", "page", "limit"],
-          },
+          200: marketsListResponseSchema,
           304: { type: "null", description: "Not Modified" },
           400: errorResponseSchema,
         },

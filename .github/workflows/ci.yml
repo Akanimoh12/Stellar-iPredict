@@ -7,6 +7,30 @@ on:
     branches: [main]
 
 jobs:
+  # ── Job 0: Backend tests and OpenAPI snapshot check ───────────────────────
+  backend-check:
+    name: Backend
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared package
+        run: npm run build --workspace=@ipredict/shared
+
+      - name: Run backend tests
+        run: npm test --workspace=ipredict-backend
+
   # ── Job 1: Frontend lint, test, and build ──────────────────────────────────
   lint-test-build:
     name: Frontend (Node ${{ matrix.node-version }})

@@ -160,6 +160,24 @@ export function createLoggerOptions(env: NodeJS.ProcessEnv = process.env): Logge
 
 export interface RequestLoggingOptions {
   allowedQueryParams?: ReadonlySet<string>;
+  /** Requests whose duration meets or exceeds this threshold emit a warn log. */
+  slowRequestThresholdMs?: number;
+}
+
+export const DEFAULT_SLOW_REQUEST_THRESHOLD_MS = 1000;
+
+export function resolveSlowRequestThresholdMs(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const parsed = Number(env.SLOW_REQUEST_THRESHOLD_MS);
+  if (
+    env.SLOW_REQUEST_THRESHOLD_MS !== undefined &&
+    Number.isFinite(parsed) &&
+    parsed >= 0
+  ) {
+    return parsed;
+  }
+  return DEFAULT_SLOW_REQUEST_THRESHOLD_MS;
 }
 
 /** Symbol used to attach measured payload size to Fastify Reply */
@@ -179,6 +197,8 @@ export function registerRequestLogging(
   options: RequestLoggingOptions = {},
 ): void {
   const allowedQueryParams = options.allowedQueryParams ?? DEFAULT_ALLOWED_QUERY_PARAMS;
+  const slowRequestThresholdMs =
+    options.slowRequestThresholdMs ?? resolveSlowRequestThresholdMs();
 
   app.addHook("onRequest", async (request, reply) => {
     reply.header(REQUEST_ID_HEADER, request.id);
@@ -215,6 +235,8 @@ export function registerRequestLogging(
     const routePattern = resolveRoutePattern(request);
     const sanitizedUrl = sanitizeUrl(request.url, allowedQueryParams);
 
+    const durationMs = Math.round(reply.elapsedTime || 0);
+
     request.log.info(
       {
         requestId: request.id,
@@ -223,12 +245,26 @@ export function registerRequestLogging(
         route: routePattern,
         routePattern,
         statusCode: reply.statusCode,
-        responseTimeMs: Math.round(reply.elapsedTime || 0),
+        responseTimeMs: durationMs,
         responseSize: Math.max(0, responseSize),
         ip: request.ip,
       },
       "request completed",
     );
+
+    if (durationMs >= slowRequestThresholdMs) {
+      request.log.warn(
+        {
+          requestId: request.id,
+          method: request.method,
+          route: routePattern,
+          statusCode: reply.statusCode,
+          durationMs,
+          thresholdMs: slowRequestThresholdMs,
+        },
+        "slow request",
+      );
+    }
   });
 
   app.addHook("onError", async (request, _reply, error) => {

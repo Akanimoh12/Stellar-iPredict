@@ -4,7 +4,7 @@ import type { Redis } from "ioredis";
 import { z } from "zod";
 import { getLeaderboard, getLeaderboardTotal } from "../db/leaderboard.js";
 import { getOrSet } from "../cache/cacheAside.js";
-import { cacheKey } from "../cache/cacheKeys.js";
+import { cacheKey, leaderboardKey } from "../cache/cacheKeys.js";
 import { computeEtag, matchesIfNoneMatch } from "../lib/etag.js";
 
 const leaderboardQuerySchema = z.object({
@@ -117,7 +117,10 @@ export function registerLeaderboardRoutes(
       }
 
       const { offset, limit, sort } = parsed.data;
-      const key = leaderboardQueryKey(offset, limit, sort);
+      const key =
+        offset === 0 && limit === 20 && sort === "points"
+          ? leaderboardKey()
+          : leaderboardQueryKey(offset, limit, sort);
 
       const loader = () =>
         Promise.all([

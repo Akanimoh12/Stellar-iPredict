@@ -23,14 +23,19 @@ afterEach(async () => {
   server = undefined;
 });
 
-function buildTestApp(options: { logger?: FastifyServerOptions["logger"] } = {}): FastifyInstance {
+function buildTestApp(options: {
+  logger?: FastifyServerOptions["logger"];
+  slowRequestThresholdMs?: number;
+} = {}): FastifyInstance {
   const app = Fastify({
     logger: options.logger ?? createLoggerOptions(),
     genReqId,
     disableRequestLogging: true,
   });
 
-  registerRequestLogging(app);
+  registerRequestLogging(app, {
+    slowRequestThresholdMs: options.slowRequestThresholdMs,
+  });
 
   app.get("/healthz", async () => ({ status: "ok" }));
   app.get("/api/markets/:id", async (request) => {
@@ -42,6 +47,10 @@ function buildTestApp(options: { logger?: FastifyServerOptions["logger"] } = {})
   });
   app.post("/submit", async (request, reply) => {
     reply.status(200).send({ received: request.body });
+  });
+  app.get("/slow", async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    return { status: "slow" };
   });
 
   return app;
@@ -241,6 +250,38 @@ describe("request correlation id over HTTP", () => {
 });
 
 describe("structured access logging over HTTP", () => {
+  it("warns for a handler that exceeds the slow-request threshold", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const stream = {
+      write(line: string) {
+        lines.push(JSON.parse(line) as Record<string, unknown>);
+      },
+    };
+
+    server = buildTestApp({
+      logger: { level: "info", stream },
+      slowRequestThresholdMs: 10,
+    });
+
+    await server.inject({
+      method: "GET",
+      url: "/slow",
+      headers: { [REQUEST_ID_HEADER]: "slow-request-test" },
+    });
+
+    const warning = lines.find(
+      (line) => line.requestId === "slow-request-test" && line.msg === "slow request",
+    );
+    expect(warning).toMatchObject({
+      requestId: "slow-request-test",
+      method: "GET",
+      route: "/slow",
+      statusCode: 200,
+      thresholdMs: 10,
+    });
+    expect(warning?.durationMs).toBeTypeOf("number");
+  });
+
   it("emits exactly one structured log line per request with all required fields", async () => {
     const lines: Record<string, unknown>[] = [];
     const stream = {

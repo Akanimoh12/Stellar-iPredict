@@ -21,6 +21,7 @@ import {
   createLoggerOptions,
   genReqId,
   registerRequestLogging,
+  resolveSlowRequestThresholdMs,
 } from "./lib/log.js";
 
 import { createMarketsRoutes } from "./api/markets.js";
@@ -30,6 +31,10 @@ import { registerOracleRoutes } from "./api/oracle.js";
 import { registerRateLimiter } from "./cache/rateLimiter.js";
 import { registerMetricsHook, registerMetricsEndpoint } from "./metrics.js";
 import { registerCancellationHook } from "./lib/cancellation.js";
+import { getRedisClient } from "./db/redis.js";
+import { pingDb, withHealthTimeout } from "./db/health.js";
+import { pingRedis } from "./db/redis.js";
+import { warmCriticalCache } from "./startup.js";
 
 // Re-exported so `@/server` stays the entry point callers already import these
 // from; they live in lib/cors.ts to keep config/index.ts out of an import cycle.
@@ -96,6 +101,8 @@ export interface BuildServerOptions {
   connectionTimeout?: number;
   /** Request timeout in milliseconds. Defaults to 30s (issue #474). */
   requestTimeout?: number;
+  /** Slow-request warning threshold in milliseconds. Defaults to 1000ms. */
+  slowRequestThresholdMs?: number;
 }
 
 export interface GracefulShutdownOptions {
@@ -151,7 +158,11 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
   });
   server.decorate("registeredRoutes", registeredRoutes);
 
-  registerRequestLogging(server);
+  registerRequestLogging(server, {
+    slowRequestThresholdMs:
+      options.slowRequestThresholdMs ??
+      resolveSlowRequestThresholdMs(),
+  });
   registerMetricsHook(server);
   registerMetricsEndpoint(server);
   // Exposes request.abortSignal, which read-only GET routes pass into
@@ -390,11 +401,28 @@ export function registerGracefulShutdown(
 
 export async function startServer(config: ServerConfig): Promise<FastifyInstance> {
   const { pool } = await import("./db/pool.js");
-  const server = buildServer({ corsOrigins: config.corsOrigins, pool });
+  const redis = getRedisClient();
+  const server = buildServer({ corsOrigins: config.corsOrigins, pool, redis });
 
   registerGracefulShutdown(server);
 
   await server.listen({ port: config.port, host: config.host });
+
+  // Readiness is established independently of cache warming. Warming is
+  // started only after dependency checks pass, and is deliberately detached
+  // so a slow or failed warm cannot delay serving traffic or readiness.
+  const [dbReady, redisReady] = await Promise.all([
+    withHealthTimeout(pingDb()),
+    withHealthTimeout(pingRedis()),
+  ]);
+  if (dbReady.ok && redisReady.ok) {
+    void warmCriticalCache({ pool, redis, logger: server.log });
+  } else {
+    server.log.warn(
+      { db: dbReady, redis: redisReady },
+      "Critical cache warming skipped because readiness checks failed"
+    );
+  }
 
   return server;
 }

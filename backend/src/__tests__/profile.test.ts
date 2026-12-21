@@ -52,6 +52,7 @@ describe("GET /api/v1/profile/:address", () => {
         is_yes: true,
         claimed: false,
         created_at: new Date("2026-07-24T10:00:00.000Z"),
+        private_field: "must not be public",
       },
     ];
 
@@ -70,7 +71,12 @@ describe("GET /api/v1/profile/:address", () => {
     expect(response.json()).toEqual({
       bets: [
         {
-          ...bets[0],
+          market_id: 1,
+          bettor: address,
+          net_amount: "100",
+          gross_amount: "120",
+          is_yes: true,
+          claimed: false,
           created_at: bets[0].created_at.toISOString(),
         },
       ],

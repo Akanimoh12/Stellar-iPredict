@@ -3,11 +3,59 @@ import { pool } from "../db/pool.js";
 import { getBetsByBettor } from "../db/bets.js";
 import { normalizeAddress } from "../lib/address.js";
 
+const betResponseSchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    market_id: { type: ["number", "string"] },
+    bettor: { type: "string" },
+    net_amount: { type: "string" },
+    gross_amount: { type: "string" },
+    is_yes: { type: "boolean" },
+    claimed: { type: "boolean" },
+    created_at: { type: "string" },
+  },
+  required: ["market_id", "bettor", "net_amount", "gross_amount", "is_yes", "claimed", "created_at"],
+} as const;
+
+const profileResponseSchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    bets: { type: "array", items: betResponseSchema },
+    points: { type: "string" },
+    won_bets: { type: "number" },
+    lost_bets: { type: "number" },
+  },
+  required: ["bets", "points", "won_bets", "lost_bets"],
+} as const;
+
+const profileErrorResponseSchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    error: { type: "string" },
+    message: { type: "string" },
+  },
+  required: ["error", "message"],
+} as const;
+
 // Paths are relative to the API prefix applied by the route index — see
 // `registerApiRoutes` in ./index.ts.
 export const profileRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
   server.get<{ Params: { address: string } }>(
     "/profile/:address",
+    {
+      schema: {
+        summary: "User profile and bets",
+        tags: ["leaderboard"],
+        response: {
+          200: profileResponseSchema,
+          400: profileErrorResponseSchema,
+          500: profileErrorResponseSchema,
+        },
+      },
+    },
     async (request, reply) => {
       const { address } = request.params;
 

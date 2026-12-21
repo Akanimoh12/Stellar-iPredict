@@ -82,6 +82,11 @@ export const envSchema = z.object({
     .optional()
     .transform((v) => (v !== undefined ? Number(v) : 10000))
     .pipe(z.number().int().positive()),
+  SLOW_REQUEST_THRESHOLD_MS: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 1000))
+    .pipe(z.number().int().nonnegative()),
   // Request body size limit (issue #473)
   BODY_LIMIT_BYTES: z
     .string()

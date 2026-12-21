@@ -113,7 +113,7 @@ const searchQuerySchema = z
     }
   });
 
-const marketResponseSchema = {
+export const marketResponseSchema = {
   type: "object",
   additionalProperties: false,
   properties: {
@@ -148,6 +148,18 @@ const marketResponseSchema = {
     "created_at",
     "updated_at",
   ],
+} as const;
+
+export const marketsListResponseSchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    markets: { type: "array", items: marketResponseSchema },
+    total: { type: "number" },
+    page: { type: "number" },
+    limit: { type: "number" },
+  },
+  required: ["markets", "total", "page", "limit"],
 } as const;
 
 const oddsResponseSchema = {

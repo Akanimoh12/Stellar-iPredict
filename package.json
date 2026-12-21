@@ -6,11 +6,17 @@
   "workspaces": [
     "backend",
     "db",
+    "frontend",
     "indexer",
     "oracle",
     "shared"
   ],
   "scripts": {
+    "dev:frontend": "npm run dev --workspace=frontend",
+    "build:frontend": "npm run build --workspace=frontend",
+    "test:frontend": "npm run test --workspace=frontend",
+    "lint:frontend": "npm run lint --workspace=frontend",
+    "bundle:budget:frontend": "npm run bundle:budget --workspace=frontend",
     "build": "npm run build --workspace=@ipredict/shared && npm run build --workspaces --if-present",
     "typecheck": "npm run build --workspace=@ipredict/shared && npm run typecheck --workspaces --if-present",
     "test": "npm run build --workspace=@ipredict/shared && npm run test --workspaces --if-present && npm run test:cross",

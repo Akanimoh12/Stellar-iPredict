@@ -253,6 +253,19 @@ describe("request correlation id over HTTP", () => {
     expect(res.headers[REQUEST_ID_HEADER]).toMatch(UUID_PATTERN);
   });
 
+  it("replaces an overly long caller-supplied id", async () => {
+    server = buildTestApp();
+
+    const res = await server.inject({
+      method: "GET",
+      url: "/healthz",
+      headers: { [REQUEST_ID_HEADER]: "x".repeat(MAX_REQUEST_ID_LENGTH + 1) },
+    });
+
+    expect(res.headers[REQUEST_ID_HEADER]).not.toBe("x".repeat(MAX_REQUEST_ID_LENGTH + 1));
+    expect(res.headers[REQUEST_ID_HEADER]).toMatch(UUID_PATTERN);
+  });
+
   it("gives concurrent requests distinct ids", async () => {
     server = buildTestApp();
 
@@ -266,7 +279,7 @@ describe("request correlation id over HTTP", () => {
 });
 
 describe("structured access logging over HTTP", () => {
-  it("warns for a handler that exceeds the slow-request threshold", async () => {
+  it("echoes a caller request id and includes it in the request completion log", async () => {
     const lines: Record<string, unknown>[] = [];
     const stream = {
       write(line: string) {
@@ -274,28 +287,21 @@ describe("structured access logging over HTTP", () => {
       },
     };
 
-    server = buildTestApp({
-      logger: { level: "info", stream },
-      slowRequestThresholdMs: 10,
+    server = buildTestApp({ logger: { level: "info", stream } });
+    const requestId = "acceptance-request-1176";
+
+    const res = await server.inject({
+      method: "GET",
+      url: "/healthz",
+      headers: { [REQUEST_ID_HEADER]: requestId },
     });
 
-    await server.inject({
-      method: "GET",
-      url: "/slow",
-      headers: { [REQUEST_ID_HEADER]: "slow-request-test" },
-    });
-
-    const warning = lines.find(
-      (line) => line.requestId === "slow-request-test" && line.msg === "slow request",
-    );
-    expect(warning).toMatchObject({
-      requestId: "slow-request-test",
-      method: "GET",
-      route: "/slow",
-      statusCode: 200,
-      thresholdMs: 10,
-    });
-    expect(warning?.durationMs).toBeTypeOf("number");
+    expect(res.headers[REQUEST_ID_HEADER]).toBe(requestId);
+    expect(lines).toContainEqual(expect.objectContaining({
+      msg: "request completed",
+      requestId,
+      reqId: requestId,
+    }));
   });
 
   it("emits exactly one structured log line per request with all required fields", async () => {

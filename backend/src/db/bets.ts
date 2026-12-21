@@ -2,6 +2,7 @@ import { Pool, types } from "pg";
 import type { BetRow } from "./types.js";
 import type { Queryable } from "./markets.js";
 import { stroopsToXlm, xlmToStroops } from "../lib/amount.js";
+import { decodeCursor, encodeCursor } from "../lib/pagination.js";
 
 // Ensure the pg driver returns NUMERIC as a string rather than parsing it as a lossy JS number
 types.setTypeParser(types.builtins.NUMERIC, (val: string) => val);
@@ -136,6 +137,64 @@ export async function getBetsByMarketFromDb(
   return { bets, total, page, limit, totalPages };
 }
 
+export interface KeysetBetsResult {
+  bets: BetRow[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  nextCursor?: string;
+}
+
+export async function getBetsByMarketKeyset(
+  marketId: number,
+  limit: number,
+  cursor: string | undefined,
+  db: Queryable,
+): Promise<KeysetBetsResult> {
+  const cursorPayload = cursor ? decodeCursor(cursor) : undefined;
+  if (cursorPayload && (typeof cursorPayload.createdAt !== "string" || typeof cursorPayload.bettor !== "string")) {
+    throw new RangeError("Invalid bet pagination cursor.");
+  }
+
+  const cursorSql = cursorPayload
+    ? ` AND (created_at < $2 OR (created_at = $2 AND bettor < $3))`
+    : "";
+  const values: unknown[] = cursorPayload
+    ? [marketId, cursorPayload.createdAt, cursorPayload.bettor, limit]
+    : [marketId, limit];
+  const limitPlaceholder = cursorPayload ? "$4" : "$2";
+  const { rows: bets } = await db.query<BetRow>(
+    `SELECT market_id, bettor, net_amount, gross_amount, is_yes, claimed, created_at
+       FROM bets
+      WHERE market_id = $1${cursorSql}
+      ORDER BY created_at DESC, bettor DESC
+      LIMIT ${limitPlaceholder}`,
+    values,
+  );
+  const { rows: countRows } = await db.query<{ total: number }>(
+    "SELECT COUNT(*)::INT AS total FROM bets WHERE market_id = $1",
+    [marketId],
+  );
+
+  const last = bets[bets.length - 1];
+  const nextCursor = bets.length === limit && last
+    ? encodeCursor({
+        createdAt: last.created_at instanceof Date ? last.created_at.toISOString() : String(last.created_at),
+        bettor: last.bettor,
+      })
+    : undefined;
+
+  return {
+    bets,
+    total: Number(countRows[0]?.total ?? 0),
+    page: 1,
+    limit,
+    totalPages: Math.ceil(Number(countRows[0]?.total ?? 0) / limit),
+    ...(nextCursor ? { nextCursor } : {}),
+  };
+}
+
 /** Returns unresolved anomaly flags for the human-review queue. */
 export async function getUnreviewedBetAnomalies(
   db: Queryable,
@@ -253,6 +312,55 @@ export async function getBetsByBettorPaginated(
 
   const total = Number(countRows[0]?.total ?? 0);
   return { bets, total, page, limit, totalPages: Math.ceil(total / limit) };
+}
+
+export async function getBetsByBettorKeyset(
+  pool: Pool,
+  address: string,
+  limit: number,
+  cursor?: string,
+): Promise<PaginatedBets & { nextCursor?: string }> {
+  const payload = cursor ? decodeCursor(cursor) : undefined;
+  if (payload && (typeof payload.createdAt !== "string" || typeof payload.marketId !== "string")) {
+    throw new RangeError("Invalid bet pagination cursor.");
+  }
+  const cursorSql = payload
+    ? ` AND (created_at < $2 OR (created_at = $2 AND market_id::TEXT < $3))`
+    : "";
+  const values: unknown[] = payload
+    ? [address, payload.createdAt, payload.marketId, limit]
+    : [address, limit];
+  const limitPlaceholder = payload ? "$4" : "$2";
+  const [{ rows: bets }, { rows: countRows }] = await Promise.all([
+    pool.query<BetRow>(
+      `SELECT market_id, bettor, net_amount, gross_amount, is_yes, claimed, created_at
+         FROM bets
+        WHERE bettor = $1${cursorSql}
+        ORDER BY created_at DESC, market_id DESC
+        LIMIT ${limitPlaceholder}`,
+      values,
+    ),
+    pool.query<{ total: number }>(
+      "SELECT COUNT(*)::INT AS total FROM bets WHERE bettor = $1",
+      [address],
+    ),
+  ]);
+  const total = Number(countRows[0]?.total ?? 0);
+  const last = bets[bets.length - 1];
+  const nextCursor = bets.length === limit && last
+    ? encodeCursor({
+        createdAt: last.created_at instanceof Date ? last.created_at.toISOString() : String(last.created_at),
+        marketId: String(last.market_id),
+      })
+    : undefined;
+  return {
+    bets,
+    total,
+    page: 1,
+    limit,
+    totalPages: Math.ceil(total / limit),
+    ...(nextCursor ? { nextCursor } : {}),
+  };
 }
 
 /**

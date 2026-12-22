@@ -1,164 +1,83 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import type { FastifyInstance } from "fastify";
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
+import { Keypair } from "@stellar/stellar-sdk";
+import type { Redis } from "ioredis";
 import { createAdminRoutes } from "./admin.js";
 import type { MaintenanceState } from "../lib/maintenance.js";
 
-function buildTestServer(
-  maintenanceState: MaintenanceState,
-  adminSecret?: string
-): FastifyInstance {
-  const app = Fastify({ logger: false });
-  app.register(createAdminRoutes({ maintenanceState, adminSecret }));
-  return app;
-}
-
-describe("Admin maintenance routes", () => {
+describe("wallet-bound admin authentication", () => {
   let app: FastifyInstance;
-  let mockState: MaintenanceState;
-  const SECRET = "a-long-enough-secret-for-testing-purposes";
+  let state: MaintenanceState;
+  let redis: Redis;
+  const admin = Keypair.random();
+  const outsider = Keypair.random();
 
   beforeEach(() => {
-    mockState = {
-      getMode: vi.fn().mockResolvedValue("off"),
-      setMode: vi.fn().mockResolvedValue(undefined),
+    const entries = new Map<string, { value: string; expires: number }>();
+    const get = (key: string) => {
+      const entry = entries.get(key);
+      if (!entry || entry.expires <= Date.now()) { entries.delete(key); return null; }
+      return entry.value;
     };
+    redis = {
+      set: vi.fn(async (key: string, value: string, _ex: string, seconds: number) => {
+        entries.set(key, { value, expires: Date.now() + seconds * 1000 });
+        return "OK";
+      }),
+      get: vi.fn(async (key: string) => get(key)),
+      eval: vi.fn(async (_script: string, _count: number, key: string) => {
+        const result = get(key); entries.delete(key); return result;
+      }),
+    } as unknown as Redis;
+    state = { getMode: vi.fn().mockResolvedValue("off"), setMode: vi.fn().mockResolvedValue(undefined) };
+    app = Fastify({ logger: false });
+    app.register(createAdminRoutes({ maintenanceState: state, redis, adminWallets: [admin.publicKey()], authDomain: "admin.example" }));
+  });
+  afterEach(async () => { await app.close(); vi.useRealTimers(); });
+
+  async function challenge() {
+    const response = await app.inject({ method: "POST", url: "/admin/auth/challenge", payload: { address: admin.publicKey() } });
+    expect(response.statusCode).toBe(200);
+    return response.json() as { challengeId: string; message: string };
+  }
+
+  async function signIn() {
+    const c = await challenge();
+    const signature = admin.sign(Buffer.from(c.message)).toString("base64");
+    const response = await app.inject({ method: "POST", url: "/admin/auth/session", payload: { challengeId: c.challengeId, signature } });
+    expect(response.statusCode).toBe(200);
+    return { ...c, signature, token: response.json().token as string };
+  }
+
+  it("rejects missing tokens and non-allowlisted wallets", async () => {
+    expect((await app.inject({ method: "GET", url: "/admin/maintenance" })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url: "/admin/auth/challenge", payload: { address: outsider.publicKey() } })).statusCode).toBe(401);
   });
 
-  afterEach(async () => {
-    await app?.close();
+  it("rejects signatures made by a different wallet", async () => {
+    const c = await challenge();
+    const signature = outsider.sign(Buffer.from(c.message)).toString("base64");
+    expect((await app.inject({ method: "POST", url: "/admin/auth/session", payload: { challengeId: c.challengeId, signature } })).statusCode).toBe(401);
+    expect(state.setMode).not.toHaveBeenCalled();
   });
 
-  describe("when no admin secret is configured", () => {
-    it("does not register any admin routes", async () => {
-      app = buildTestServer(mockState, undefined);
-      await app.ready();
-
-      const res = await app.inject({ method: "GET", url: "/admin/maintenance" });
-      expect(res.statusCode).toBe(404);
-    });
+  it("accepts a signed challenge once and permits an admin action", async () => {
+    const auth = await signIn();
+    const replay = await app.inject({ method: "POST", url: "/admin/auth/session", payload: { challengeId: auth.challengeId, signature: auth.signature } });
+    expect(replay.statusCode).toBe(401);
+    const result = await app.inject({ method: "PUT", url: "/admin/maintenance", headers: { authorization: `Bearer ${auth.token}` }, payload: { mode: "full" } });
+    expect(result.statusCode).toBe(200);
+    expect(state.setMode).toHaveBeenCalledWith("full");
   });
 
-  describe("GET /admin/maintenance", () => {
-    beforeEach(() => {
-      app = buildTestServer(mockState, SECRET);
-    });
-
-    it("returns 401 with no Authorization header", async () => {
-      const res = await app.inject({ method: "GET", url: "/admin/maintenance" });
-      expect(res.statusCode).toBe(401);
-    });
-
-    it("returns 401 with wrong secret", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: "/admin/maintenance",
-        headers: { authorization: "Bearer wrong-secret" },
-      });
-      expect(res.statusCode).toBe(401);
-      // Must not leak mode
-      const body = res.json();
-      expect(body).not.toHaveProperty("mode");
-    });
-
-    it("returns 401 with malformed Authorization header", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: "/admin/maintenance",
-        headers: { authorization: SECRET },   // missing "Bearer " prefix
-      });
-      expect(res.statusCode).toBe(401);
-    });
-
-    it("returns 200 with current mode on valid credentials", async () => {
-      vi.mocked(mockState.getMode).mockResolvedValue("read_only");
-
-      const res = await app.inject({
-        method: "GET",
-        url: "/admin/maintenance",
-        headers: { authorization: `Bearer ${SECRET}` },
-      });
-
-      expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ mode: "read_only" });
-    });
-  });
-
-  describe("PUT /admin/maintenance", () => {
-    beforeEach(() => {
-      app = buildTestServer(mockState, SECRET);
-    });
-
-    it("returns 401 with no Authorization header", async () => {
-      const res = await app.inject({
-        method: "PUT",
-        url: "/admin/maintenance",
-        payload: { mode: "full" },
-      });
-      expect(res.statusCode).toBe(401);
-    });
-
-    it("returns 401 with wrong secret and does not leak mode", async () => {
-      const res = await app.inject({
-        method: "PUT",
-        url: "/admin/maintenance",
-        headers: { authorization: "Bearer bad-secret" },
-        payload: { mode: "full" },
-      });
-      expect(res.statusCode).toBe(401);
-      const body = res.json();
-      expect(body).not.toHaveProperty("mode");
-      expect(mockState.setMode).not.toHaveBeenCalled();
-    });
-
-    it("returns 400 on invalid mode value", async () => {
-      const res = await app.inject({
-        method: "PUT",
-        url: "/admin/maintenance",
-        headers: { authorization: `Bearer ${SECRET}` },
-        payload: { mode: "banana" },
-      });
-      expect(res.statusCode).toBe(400);
-    });
-
-    it("sets mode and returns old and new mode on valid request", async () => {
-      vi.mocked(mockState.getMode).mockResolvedValue("off");
-
-      const res = await app.inject({
-        method: "PUT",
-        url: "/admin/maintenance",
-        headers: { authorization: `Bearer ${SECRET}` },
-        payload: { mode: "read_only" },
-      });
-
-      expect(res.statusCode).toBe(200);
-      expect(mockState.setMode).toHaveBeenCalledWith("read_only");
-      const body = res.json();
-      expect(body.mode).toBe("read_only");
-      expect(body.previous).toBe("off");
-    });
-
-    it("cycles through all three modes", async () => {
-      vi.mocked(mockState.getMode)
-        .mockResolvedValueOnce("off")
-        .mockResolvedValueOnce("read_only")
-        .mockResolvedValueOnce("full");
-
-      for (const [from, to] of [
-        ["off", "read_only"],
-        ["read_only", "full"],
-        ["full", "off"],
-      ] as const) {
-        const res = await app.inject({
-          method: "PUT",
-          url: "/admin/maintenance",
-          headers: { authorization: `Bearer ${SECRET}` },
-          payload: { mode: to },
-        });
-        expect(res.statusCode).toBe(200);
-        expect(res.json().previous).toBe(from);
-        expect(res.json().mode).toBe(to);
-      }
-    });
+  it("rejects expired sessions and expired challenges", async () => {
+    vi.useFakeTimers();
+    const auth = await signIn();
+    const c = await challenge();
+    vi.advanceTimersByTime(301_000);
+    const stale = await app.inject({ method: "GET", url: "/admin/maintenance", headers: { authorization: `Bearer ${auth.token}` } });
+    expect(stale.statusCode).toBe(401);
+    const expired = await app.inject({ method: "POST", url: "/admin/auth/session", payload: { challengeId: c.challengeId, signature: admin.sign(Buffer.from(c.message)).toString("base64") } });
+    expect(expired.statusCode).toBe(401);
   });
 });

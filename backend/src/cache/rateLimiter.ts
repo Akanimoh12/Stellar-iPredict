@@ -16,7 +16,9 @@
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { createHash, timingSafeEqual } from "node:crypto";
+import type { Pool } from "pg";
 import { config } from "../config/index.js";
+import { hashPublicApiKey, isActivePublicApiKey } from "./publicApiKeys.js";
 
 // ---------------------------------------------------------------------------
 // Shared store interface
@@ -53,12 +55,14 @@ import {
   RATE_LIMITS,
   RATE_LIMITS_AUTHENTICATED,
   RATE_LIMITS_ANONYMOUS,
+  RATE_LIMITS_PUBLIC_API,
   type RateLimitConfig,
 } from "../config/rateLimits.js";
 export {
   RATE_LIMITS,
   RATE_LIMITS_AUTHENTICATED,
   RATE_LIMITS_ANONYMOUS,
+  RATE_LIMITS_PUBLIC_API,
   type RateLimitConfig,
 };
 
@@ -363,18 +367,33 @@ export function registerRateLimiter(
   limits: Record<string, RateLimitConfig> = RATE_LIMITS,
   /** @internal override for tests */
   overrideStore?: RateLimitStore,
+  /** Database pool used to validate issued public API keys. */
+  publicApiKeyPool?: Pool,
 ): void {
   const s: RateLimitStore = overrideStore ?? store;
 
   server.addHook(
     "onRequest",
     async (request: FastifyRequest, reply: FastifyReply) => {
-      // Determine whether the request carries an authenticated identity.
-      // Authenticated callers get the higher per-identity budget from
-      // RATE_LIMITS_AUTHENTICATED and are keyed by identity, not IP (#485).
-      const identity = authenticatedIdentity(request);
-      const isAuthenticated = identity !== null;
-      const effectiveLimits = isAuthenticated ? RATE_LIMITS_AUTHENTICATED : limits;
+      let publicIdentity: string | null = null;
+      const publicApiKey = request.headers["x-api-key"];
+      if (publicApiKeyPool && typeof publicApiKey === "string" && publicApiKey.length > 0) {
+        try {
+          if (await isActivePublicApiKey(publicApiKeyPool, publicApiKey)) {
+            publicIdentity = `public:${hashPublicApiKey(publicApiKey)}`;
+          }
+        } catch (error) {
+          request.log.error({ err: error }, "Failed to validate public API key");
+        }
+      }
+
+      const authenticatedIdentityValue = authenticatedIdentity(request);
+      const identity = publicIdentity ?? authenticatedIdentityValue;
+      const effectiveLimits = publicIdentity
+        ? RATE_LIMITS_PUBLIC_API
+        : authenticatedIdentityValue
+          ? RATE_LIMITS_AUTHENTICATED
+          : limits;
       const config = resolveRateLimit(
         request.method,
         request.url,

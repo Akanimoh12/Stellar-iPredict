@@ -2,6 +2,9 @@ import type { FastifyPluginAsync } from "fastify";
 import { pingDb, withHealthTimeout } from "../db/health.js";
 import { pingRedis } from "../db/redis.js";
 import { getResolutionDelayStatus } from "../db/markets.js";
+import { config } from "../config/index.js";
+import { evaluateIndexerLag, getCheckpointFromPool, getLatestRpcLedger } from "../db/checkpoint.js";
+import type { Pool } from "pg";
 
 interface CheckResult {
   ok: boolean;
@@ -42,6 +45,7 @@ interface ReadyzResponse {
   checks: {
     db: PublicCheckResult;
     redis: PublicCheckResult;
+    indexer?: PublicCheckResult;
   };
 }
 
@@ -76,6 +80,11 @@ export const healthRoutes: FastifyPluginAsync = async (server) => {
                     },
                     required: ["ok"],
                   },
+                  indexer: {
+                    type: "object",
+                    properties: { ok: { type: "boolean" } },
+                    required: ["ok"],
+                  },
                 },
                 required: ["db", "redis"],
               },
@@ -105,6 +114,11 @@ export const healthRoutes: FastifyPluginAsync = async (server) => {
                     },
                     required: ["ok"],
                   },
+                  indexer: {
+                    type: "object",
+                    properties: { ok: { type: "boolean" } },
+                    required: ["ok"],
+                  },
                 },
                 required: ["db", "redis"],
               },
@@ -129,7 +143,26 @@ export const healthRoutes: FastifyPluginAsync = async (server) => {
         withHealthTimeout(pingRedis()),
       ]);
 
-      const ready = db.ok && redis.ok;
+      let indexer: PublicCheckResult | undefined;
+      if (config.SOROBAN_RPC_URL) {
+        const pool = (server as typeof server & { pool: Pool }).pool;
+        try {
+          const [checkpoint, latestRpcLedger] = await Promise.all([
+            getCheckpointFromPool(pool),
+            getLatestRpcLedger(config.SOROBAN_RPC_URL),
+          ]);
+          const lag = evaluateIndexerLag(
+            checkpoint.lastLedgerSeq,
+            latestRpcLedger,
+            config.INDEXER_LAG_THRESHOLD_LEDGERS,
+          );
+          indexer = { ok: !lag.degraded };
+        } catch {
+          indexer = { ok: false };
+        }
+      }
+
+      const ready = db.ok && redis.ok && (indexer === undefined || indexer.ok);
       if (!ready) {
         // Detailed diagnostics (hostnames, driver error text, etc.) stay on
         // the logging path only — the response body never carries them.
@@ -138,7 +171,11 @@ export const healthRoutes: FastifyPluginAsync = async (server) => {
 
       const body: ReadyzResponse = {
         status: ready ? "ready" : "not ready",
-        checks: { db: toPublicResult(db), redis: toPublicResult(redis) },
+        checks: {
+          db: toPublicResult(db),
+          redis: toPublicResult(redis),
+          ...(indexer && { indexer }),
+        },
       };
 
       reply.status(ready ? 200 : 503).send(body);

@@ -41,6 +41,22 @@ export const RATE_LIMITS_AUTHENTICATED: Record<string, RateLimitConfig> = {
 };
 
 /**
+ * Higher limits for issued third-party public API keys.
+ *
+ * Public keys are intentionally assigned a larger budget than both anonymous
+ * and signed-in browser traffic.
+ */
+export const RATE_LIMITS_PUBLIC_API: Record<string, RateLimitConfig> = {
+  "GET /api/markets": { requests: 600, window: 60 },
+  "GET /api/markets/:id": { requests: 1200, window: 60 },
+  "GET /api/markets/:id/bets": { requests: 600, window: 60 },
+  "GET /api/markets/:id/odds": { requests: 600, window: 60 },
+  "POST /api/oracle/*": { requests: 100, window: 60 },
+  "POST /api/v1/oracle/submit": { requests: 100, window: 60 },
+  default: { requests: 300, window: 60 },
+};
+
+/**
  * Rate limits for **anonymous** requests, keyed per client address.
  *
  * Conservative budget to protect against scrapers, bots, and unauthenticated

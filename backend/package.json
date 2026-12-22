@@ -12,6 +12,7 @@
     "test:coverage": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
+    "api-key": "node scripts/manage-public-api-keys.mjs",
     "test:contract": "vitest run src/api/contract.test.ts src/api/contract-helpers.test.ts src/api/frontend-contract.test.ts"
   },
   "dependencies": {

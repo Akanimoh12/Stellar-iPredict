@@ -40,6 +40,12 @@ export const envSchema = z.object({
     .optional()
     .transform((v) => parseCorsOrigins(v)),
   REDIS_URL: z.string().optional().default("redis://localhost:6379"),
+  SOROBAN_RPC_URL: z.string().url().optional(),
+  INDEXER_LAG_THRESHOLD_LEDGERS: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 100))
+    .pipe(z.number().int().nonnegative()),
   NODE_ENV: z
     .enum(["development", "test", "production"])
     .optional()

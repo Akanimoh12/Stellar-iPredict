@@ -55,6 +55,7 @@ export {
     RATE_LIMITS,
   RATE_LIMITS_AUTHENTICATED,
   RATE_LIMITS_ANONYMOUS,
+    RATE_LIMITS_PUBLIC_API,
   type RateLimitConfig,
   type RateLimitStore,
   type RateLimitResult,

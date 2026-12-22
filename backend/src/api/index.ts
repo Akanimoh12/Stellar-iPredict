@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import { profileRoutes } from "./profile.js";
 import { oracleRoutes } from "./oracle.js";
+import { webhookRoutes } from "./webhooks.js";
 
 /**
  * Route index.
@@ -24,7 +25,7 @@ export const API_PREFIX = `/api/${API_VERSION}`;
  * Routers are plain Fastify plugins: each gets its own encapsulated context, so
  * a hook or decorator added by one cannot leak into another.
  */
-export const routers: FastifyPluginAsync[] = [profileRoutes, oracleRoutes];
+export const routers: FastifyPluginAsync[] = [profileRoutes, oracleRoutes, webhookRoutes];
 
 /** The versioned API as one plugin, with no prefix of its own. */
 export const apiRoutes: FastifyPluginAsync = async (api) => {
@@ -177,6 +178,24 @@ export const PUBLIC_ROUTES: readonly PublicRouteDefinition[] = Object.freeze([
     url: "/api/v1/profile/:address",
     auth: "public",
     reason: "Public player profile and bet history by Stellar public key address",
+  },
+  {
+    method: "POST",
+    url: "/api/v1/webhooks",
+    auth: "public",
+    reason: "Third-party integrators can register a webhook subscription",
+  },
+  {
+    method: "DELETE",
+    url: "/api/v1/webhooks/:id",
+    auth: "public",
+    reason: "Third-party integrators can deactivate a webhook subscription",
+  },
+  {
+    method: "GET",
+    url: "/api/v1/webhooks/:id/deliveries",
+    auth: "public",
+    reason: "Integrators can inspect their webhook delivery attempts",
   },
 ]);
 

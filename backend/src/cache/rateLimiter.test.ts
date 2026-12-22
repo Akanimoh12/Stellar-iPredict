@@ -219,6 +219,7 @@ describe("registerRateLimiter (Fastify hook)", () => {
 
   const LIMITS: Record<string, RateLimitConfig> = {
     "GET /test": { requests: 3, window: 60 },
+    "GET /api/profile/*": { requests: 2, window: 60 },
     default: { requests: 2, window: 60 },
   };
 
@@ -229,6 +230,11 @@ describe("registerRateLimiter (Fastify hook)", () => {
 
     server.get("/test", async () => ({ ok: true }));
     server.get("/other", async () => ({ ok: true }));
+    server.get(
+      "/api/profile/:address",
+      { config: { rateLimit: { requests: 2, window: 60 } } },
+      async () => ({ ok: true }),
+    );
   });
 
   afterEach(async () => {
@@ -282,6 +288,31 @@ describe("registerRateLimiter (Fastify hook)", () => {
     // /other should still have its own budget.
     const res = await server.inject({ method: "GET", url: "/other" });
     expect(res.statusCode).toBe(200);
+  });
+
+  it("applies profile limits independently per client", async () => {
+    for (let i = 0; i < 2; i++) {
+      await server.inject({
+        method: "GET",
+        url: "/api/profile/GABC",
+        remoteAddress: "203.0.113.10",
+      });
+    }
+
+    const limited = await server.inject({
+      method: "GET",
+      url: "/api/profile/GABC",
+      remoteAddress: "203.0.113.10",
+    });
+    expect(limited.statusCode).toBe(429);
+    expect(limited.headers["retry-after"]).toBeDefined();
+
+    const separateClient = await server.inject({
+      method: "GET",
+      url: "/api/profile/GABC",
+      remoteAddress: "203.0.113.11",
+    });
+    expect(separateClient.statusCode).toBe(200);
   });
 
   it("sets X-RateLimit-Reset header", async () => {

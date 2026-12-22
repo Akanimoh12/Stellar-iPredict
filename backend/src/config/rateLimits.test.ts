@@ -6,6 +6,7 @@ describe("RATE_LIMITS configuration", () => {
     expect(RATE_LIMITS["GET /api/markets"]).toEqual({ requests: 60, window: 60 });
     expect(RATE_LIMITS["GET /api/markets/:id"]).toEqual({ requests: 120, window: 60 });
     expect(RATE_LIMITS["POST /api/oracle/*"]).toEqual({ requests: 10, window: 60 });
+    expect(RATE_LIMITS["GET /api/profile/*"]).toEqual({ requests: 20, window: 60 });
     expect(RATE_LIMITS.default).toEqual({ requests: 30, window: 60 });
   });
 });

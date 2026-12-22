@@ -1,9 +1,11 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, Space_Grotesk } from "next/font/google";
 import "./globals.css";
 import { Providers } from "./providers";
 import Navbar from "@/components/layout/Navbar";
 import Footer from "@/components/layout/Footer";
+import { SITE_URL } from "@/config/site";
+import { locale } from "@/i18n";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -17,19 +19,31 @@ const spaceGrotesk = Space_Grotesk({
   display: "swap",
 });
 
+const themeInitScript = `
+try {
+  const stored = localStorage.getItem("ipredict-theme");
+  const dark = stored === "dark" || (!stored && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.classList.toggle("dark", dark);
+} catch (error) {
+  document.documentElement.dataset.theme = "dark";
+  document.documentElement.classList.add("dark");
+}
+`;
+
 export const metadata: Metadata = {
   title: "iPredict — Prediction Market on Stellar",
   description:
     "Predict. Win or Lose — You Always Earn. Decentralized prediction market on Stellar with near-zero fees and 5-second finality.",
-  metadataBase: new URL(
-    process.env.NEXT_PUBLIC_APP_URL || "https://ipredict-stellar.vercel.app"
-  ),
+  metadataBase: new URL(SITE_URL),
+  manifest: "/manifest.webmanifest",
   icons: {
     icon: [
-      { url: "/logo.png", type: "image/png" },
+      { url: "/logo.svg", type: "image/svg+xml" },
       { url: "/favicon.svg", type: "image/svg+xml" },
+      { url: "/logo.png", type: "image/png" },
     ],
-    apple: "/logo.png",
+    apple: "/icons/apple-touch-icon.png",
   },
   openGraph: {
     title: "iPredict — Prediction Market on Stellar",
@@ -47,13 +61,23 @@ export const metadata: Metadata = {
   },
 };
 
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f8fafc" },
+    { media: "(prefers-color-scheme: dark)", color: "#0f0f14" },
+  ],
+};
+
 export default function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`dark ${inter.variable} ${spaceGrotesk.variable}`}>
+    <html lang={locale} suppressHydrationWarning className={`${inter.variable} ${spaceGrotesk.variable}`}>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
       <body className="min-h-screen flex flex-col bg-surface text-slate-100 antialiased">
         <Providers>
           <Navbar />

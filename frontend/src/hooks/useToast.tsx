@@ -44,7 +44,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={{ showToast }}>
       {children}
       {/* Render toasts stacked from top-right */}
-      <div className="fixed top-4 right-4 z-[200] space-y-2 pointer-events-none">
+      <div
+        className="fixed top-4 right-4 z-[200] space-y-2 pointer-events-none"
+        role="status"
+        aria-live="polite"
+        aria-atomic="false"
+      >
         {toasts.map((t, i) => (
           <div key={t.id} className="pointer-events-auto" style={{ marginTop: i > 0 ? "0.5rem" : 0 }}>
             <Toast

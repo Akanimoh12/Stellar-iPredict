@@ -3,6 +3,7 @@ import { TOKEN_CONTRACT_ID } from "@/config/network";
 import { simulateTransaction , getSimulationSource } from "@/services/soroban";
 import * as cache from "@/services/cache";
 import type { TokenInfo } from "@/types";
+import { stroopsToXlm } from "@/utils/stroops";
 
 // ── Cache keys & TTLs ────────────────────────────────────────────────────────
 
@@ -29,7 +30,7 @@ export async function getBalance(account: string): Promise<number> {
           [new Address(account).toScVal()]
         );
         // Token has 7 decimals — convert from smallest unit to human-readable
-        return Number(raw) / 1e7;
+        return stroopsToXlm(raw);
       },
       TOKEN_TTL
     );

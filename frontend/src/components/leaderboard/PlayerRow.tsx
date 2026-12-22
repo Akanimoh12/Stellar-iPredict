@@ -1,6 +1,7 @@
 import React from "react";
 import type { PlayerStats } from "@/types";
-import { explorerUrl } from "@/utils/helpers";
+import { explorerUrl, formatNumber } from "@/utils/helpers";
+import { t } from "@/i18n";
 
 interface PlayerRowProps {
   player: PlayerStats;
@@ -53,14 +54,14 @@ export default function PlayerRow({
         >
           <span className="font-medium">{displayName}</span>
           {isCurrentUser && (
-            <span className="ml-2 text-xs text-primary-400 font-medium">(You)</span>
+            <span className="ml-2 text-xs text-primary-400 font-medium">{t.leaderboard.you}</span>
           )}
         </a>
       </td>
 
       {/* Points */}
       <td className="py-3.5 pr-4 text-right font-semibold text-primary-400">
-        {player.points.toLocaleString()}
+        {formatNumber(player.points)}
       </td>
 
       {/* Bets */}
@@ -84,7 +85,7 @@ export default function PlayerRow({
                 : "text-accent-red"
           }`}
         >
-          {player.winRate.toFixed(1)}%
+          {formatNumber(player.winRate, 1)}%
         </span>
       </td>
     </tr>

@@ -41,12 +41,13 @@ function toPublicResult(result: CheckResult): PublicCheckResult {
 }
 
 interface ReadyzResponse {
-  status: "ready" | "not ready";
+  status: "ready" | "ready (maintenance)" | "not ready";
   checks: {
     db: PublicCheckResult;
     redis: PublicCheckResult;
     indexer?: PublicCheckResult;
   };
+  maintenance?: MaintenanceInfo;
 }
 
 export const healthRoutes: FastifyPluginAsync = async (server) => {
@@ -60,7 +61,7 @@ export const healthRoutes: FastifyPluginAsync = async (server) => {
           200: {
             type: "object",
             properties: {
-              status: { type: "string", enum: ["ready"] },
+              status: { type: "string", enum: ["ready", "ready (maintenance)"] },
               checks: {
                 type: "object",
                 properties: {
@@ -87,6 +88,12 @@ export const healthRoutes: FastifyPluginAsync = async (server) => {
                   },
                 },
                 required: ["db", "redis"],
+              },
+              maintenance: {
+                type: "object",
+                properties: {
+                  mode: { type: "string", enum: ["off", "read_only", "full"] },
+                },
               },
             },
             required: ["status", "checks"],
@@ -178,6 +185,7 @@ export const healthRoutes: FastifyPluginAsync = async (server) => {
         },
       };
 
+      reply.header("Cache-Control", cacheControlNoStore());
       reply.status(ready ? 200 : 503).send(body);
     }
   );
@@ -221,8 +229,10 @@ export const healthRoutes: FastifyPluginAsync = async (server) => {
     async (_req, reply) => {
       try {
         const status = await getResolutionDelayStatus();
+        reply.header("Cache-Control", cacheControlPublic(30));
         reply.status(200).send(status);
       } catch (error) {
+        reply.header("Cache-Control", cacheControlNoStore());
         reply.status(503).send({
           status: "unknown",
           error: error instanceof Error ? error.message : String(error),

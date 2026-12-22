@@ -2,21 +2,22 @@ import React from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { FiTwitter, FiGithub, FiMessageCircle } from "react-icons/fi";
+import { t } from "@/i18n";
 
 const PRODUCT_LINKS = [
-  { href: "/markets", label: "Markets" },
-  { href: "/leaderboard", label: "Leaderboard" },
-  { href: "/profile", label: "Profile" },
+  { href: "/markets", label: t.nav.markets },
+  { href: "/leaderboard", label: t.nav.leaderboard },
+  { href: "/profile", label: t.nav.profile },
 ];
 
 const RESOURCE_LINKS = [
-  { href: "https://soroban.stellar.org/docs", label: "Docs", external: true },
+  { href: "https://soroban.stellar.org/docs", label: t.footer.docs, external: true },
   { href: "https://github.com/Akanimoh12/Stellar-iPredict.git", label: "GitHub", external: true },
 ];
 
 const LEGAL_LINKS = [
-  { href: "#", label: "Terms" },
-  { href: "#", label: "Privacy" },
+  { href: "#", label: t.footer.terms },
+  { href: "#", label: t.footer.privacy },
 ];
 
 const SOCIAL_LINKS = [
@@ -33,7 +34,7 @@ export default function Footer() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-8 mb-10">
           {/* Product */}
           <div>
-            <h4 className="text-sm font-semibold text-slate-200 mb-4">Product</h4>
+            <h4 className="text-sm font-semibold text-slate-200 mb-4">{t.footer.product}</h4>
             <ul className="space-y-3">
               {PRODUCT_LINKS.map((l) => (
                 <li key={l.href}>
@@ -50,7 +51,7 @@ export default function Footer() {
 
           {/* Resources */}
           <div>
-            <h4 className="text-sm font-semibold text-slate-200 mb-4">Resources</h4>
+            <h4 className="text-sm font-semibold text-slate-200 mb-4">{t.footer.resources}</h4>
             <ul className="space-y-3">
               {RESOURCE_LINKS.map((l) => (
                 <li key={l.label}>
@@ -69,7 +70,7 @@ export default function Footer() {
 
           {/* Legal */}
           <div>
-            <h4 className="text-sm font-semibold text-slate-200 mb-4">Legal</h4>
+            <h4 className="text-sm font-semibold text-slate-200 mb-4">{t.footer.legal}</h4>
             <ul className="space-y-3">
               {LEGAL_LINKS.map((l) => (
                 <li key={l.label}>
@@ -86,7 +87,7 @@ export default function Footer() {
 
           {/* Social */}
           <div>
-            <h4 className="text-sm font-semibold text-slate-200 mb-4">Social</h4>
+            <h4 className="text-sm font-semibold text-slate-200 mb-4">{t.footer.social}</h4>
             <ul className="space-y-3">
               {SOCIAL_LINKS.map((l) => (
                 <li key={l.label}>
@@ -110,7 +111,7 @@ export default function Footer() {
           <Link
             href="/"
             className="select-none transition-transform duration-200 hover:scale-105"
-            aria-label="iPredict home"
+            aria-label={t.nav.logoLabel}
           >
             <Image
               src="/logo.png"
@@ -121,7 +122,7 @@ export default function Footer() {
             />
           </Link>
           <p className="text-sm text-slate-600">
-            &copy; {new Date().getFullYear()} iPredict. Built on Stellar/Soroban.
+            {t.footer.copyright(new Date().getFullYear())}
           </p>
         </div>
       </div>

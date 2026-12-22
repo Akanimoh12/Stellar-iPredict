@@ -1,5 +1,5 @@
 import { rpc, scValToNative } from "@stellar/stellar-sdk";
-import { config } from "./config/index.js";
+import { config, initConfig } from "./config/index.js";
 import { pool, ensureCheckpointTable, getCheckpointLedger, saveCheckpointLedger } from "./db.js";
 import { insertProcessedEvent } from "./handlers/idempotency.js";
 import {
@@ -10,7 +10,8 @@ import {
   checkRetentionBoundary,
   DEFAULT_RETENTION_ALERT_THRESHOLD,
 } from "./rpc/getEvents.js";
-import { jitteredDelayMs } from "./rpc/retry.js";
+import { PermanentError, reportStartupFailure } from "@ipredict/shared";
+import { jitteredDelayMs, withRetry } from "./rpc/retry.js";
 import { refreshDeadLetterQueueDepthFromDb } from "./metrics.js";
 import type { Logger } from "./log.js";
 
@@ -58,13 +59,7 @@ export async function getBackfillCoverage(
 }
 
 // Helper to detect 429 Rate Limit error
-export function isRateLimitError(err: any): boolean {
-  if (!err) return false;
-  const status = err.status || err.response?.status || err.response?.statusText;
-  if (status === 429) return true;
-  const msg = String(err).toLowerCase();
-  return msg.includes("429") || msg.includes("too many requests") || msg.includes("rate limit");
-}
+export { isRateLimitError } from "./rpc/retry.js";
 
 /**
  * Injected randomness for retry jitter (issue #503). Defaults to
@@ -87,9 +82,14 @@ export const jitteredBackoffDelay = (ceilingMs: number, random: RandomSource): n
   jitteredDelayMs(ceilingMs, random);
 
 /**
- * Retry wrapper with exponential backoff and per-attempt full jitter.
+ * Retry wrapper for backfill fetches.
  *
- * The delay before attempt `n` is drawn uniformly from
+ * The retry *mechanism* is the shared utility (issue #641): one backoff curve
+ * (exponential with full jitter) and one type-based retryability rule for
+ * every service. What the backfill states is its budget — five retries, a
+ * one-second base and a 30 s ceiling.
+ *
+ * Full jitter means the delay before attempt `n` is drawn uniformly from
  * `[0, min(delay * 2^n, MAX_RETRY_DELAY_MS))` — computed fresh for every
  * attempt, never once per retry sequence. Deterministic doubling alone made
  * every client that hit a 429 retry in lockstep (a synchronised burst exactly
@@ -107,27 +107,36 @@ export async function fetchWithRetry<T>(
   delay = 1000,
   random: RandomSource = defaultRandom,
 ): Promise<T> {
-  try {
-    return await fn();
-  } catch (error) {
-    if (isRetentionExceededError(error)) {
-      throw error;
-    }
-    if (isRateLimitError(error) && retries > 0) {
-      const ceilingMs = Math.min(delay, MAX_RETRY_DELAY_MS);
-      // Full jitter: a fresh uniform draw in [0, ceiling) per attempt.
-      const waitMs = jitteredBackoffDelay(ceilingMs, random);
-      console.warn(
-        `[backfill] Rate limited (429). Retrying in ${waitMs}ms ` +
-        `(ceiling ${ceilingMs}ms, retries left: ${retries})...`,
-      );
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
-      // The ceiling keeps growing exponentially; the jitter is redrawn for it
-      // on the next attempt.
-      return fetchWithRetry(fn, retries - 1, delay * 2, random);
-    }
-    throw error;
-  }
+  return withRetry<T>(
+    async () => {
+      try {
+        return await fn();
+      } catch (error) {
+        // A retention boundary is permanent: the data simply is not available
+        // any more. The RPC SDK reports it as an untyped error, so it is turned
+        // into a typed one here — the shared classifier decides by type, not by
+        // grepping the message.
+        if (isRetentionExceededError(error)) {
+          throw new PermanentError(error instanceof Error ? error.message : String(error), {
+            cause: error,
+          });
+        }
+        throw error;
+      }
+    },
+    {
+      maxRetries: retries,
+      baseDelayMs: delay,
+      maxDelayMs: MAX_RETRY_DELAY_MS,
+      random,
+      onRetry: ({ attempt, delayMs }) => {
+        console.warn(
+          `[backfill] Transient RPC failure. Retrying in ${delayMs}ms ` +
+          `(attempt ${attempt})...`,
+        );
+      },
+    },
+  );
 }
 
 // Ensure the dead-letter table exists
@@ -706,15 +715,237 @@ export async function runFullReindex(options: ReindexOptions = {}): Promise<Rein
   };
 }
 
-// Direct CLI entry point if executed directly
-if (process.argv[1]?.endsWith("backfill.ts") || process.argv.includes("--reindex")) {
-  runFullReindex()
-    .then(() => pool.end())
-    .catch((err) => {
-      console.error("[reindex] Fatal error:", err);
-      pool.end().finally(() => {
-        process.exitCode = 1;
-      });
+export interface LedgerRangeOptions {
+  fromLedger: number;
+  toLedger: number;
+  signal?: AbortSignal;
+}
+
+export interface InspectRangeResult {
+  fromLedger: number;
+  toLedger: number;
+  onChainEventCount: number;
+  dbEventCount: number;
+  events: Array<{
+    ledger: number;
+    txHash: string;
+    contractId?: string;
+  }>;
+}
+
+export interface ReplayRangeResult {
+  fromLedger: number;
+  toLedger: number;
+  totalEventsProcessed: number;
+  recomputedBetCounts?: boolean;
+  recomputedTotals?: boolean;
+}
+
+/**
+ * Inspects a single ledger range [fromLedger, toLedger] by fetching events from
+ * RPC and querying the local database for events in that range (#1020).
+ * Safe and read-only: does not modify DB or update checkpoints.
+ */
+export async function inspectLedgerRange(
+  options: LedgerRangeOptions,
+  db: { query: (sql: string, params?: readonly unknown[]) => Promise<{ rows: any[] }> } = pool,
+): Promise<InspectRangeResult> {
+  const { fromLedger, toLedger, signal } = options;
+  if (fromLedger > toLedger) {
+    throw new Error(`Invalid ledger range: fromLedger (${fromLedger}) cannot exceed toLedger (${toLedger})`);
+  }
+
+  const server = new rpc.Server(config.SOROBAN_RPC_URL);
+  if (signal?.aborted) throw signal.reason ?? new Error("inspect aborted");
+
+  const request: rpc.Api.GetEventsRequest = {
+    filters: [{ type: "contract" as const, contractIds: [config.MARKET_CONTRACT_ID] }],
+    startLedger: fromLedger,
+    endLedger: toLedger,
+    limit: config.EVENTS_PER_PAGE,
+  };
+
+  const response = await fetchWithRetry<rpc.Api.GetEventsResponse>(async () => {
+    return await server.getEvents(request);
+  });
+
+  const onChainEvents = response.events || [];
+
+  const { rows } = await db.query(
+    `SELECT ledger_seq, tx_hash FROM events WHERE ledger_seq >= $1 AND ledger_seq <= $2 ORDER BY ledger_seq ASC`,
+    [fromLedger, toLedger],
+  );
+
+  return {
+    fromLedger,
+    toLedger,
+    onChainEventCount: onChainEvents.length,
+    dbEventCount: rows.length,
+    events: onChainEvents.map(e => ({
+      ledger: e.ledger,
+      txHash: e.txHash,
+      contractId: e.contractId,
+    })),
+  };
+}
+
+/**
+ * Replays a single ledger range [fromLedger, toLedger] for debugging (#1020).
+ * Fetches events in that range and writes them to the DB using existing idempotent handlers.
+ * Does not overwrite the service checkpoint to avoid disrupting the live indexer cursor.
+ */
+export async function replayLedgerRange(
+  options: LedgerRangeOptions & { recomputeDerived?: boolean },
+  db: { query: (sql: string, params?: readonly unknown[]) => Promise<{ rows: any[] }> } = pool,
+): Promise<ReplayRangeResult> {
+  const { fromLedger, toLedger, signal, recomputeDerived } = options;
+  if (fromLedger > toLedger) {
+    throw new Error(`Invalid ledger range: fromLedger (${fromLedger}) cannot exceed toLedger (${toLedger})`);
+  }
+
+  const server = new rpc.Server(config.SOROBAN_RPC_URL);
+  if (signal?.aborted) throw signal.reason ?? new Error("replay aborted");
+
+  await ensureDeadLetterTable();
+
+  let currentLedger = fromLedger;
+  let cursor: string | undefined = undefined;
+  let totalProcessed = 0;
+
+  while (currentLedger <= toLedger) {
+    if (signal?.aborted) throw signal.reason ?? new Error("replay aborted");
+    const windowEnd = Math.min(currentLedger + (config.BACKFILL_WINDOW_LEDGERS ?? 10_000) - 1, toLedger);
+
+    const request: rpc.Api.GetEventsRequest = cursor
+      ? {
+          filters: [{ type: "contract" as const, contractIds: [config.MARKET_CONTRACT_ID] }],
+          cursor,
+          limit: config.EVENTS_PER_PAGE,
+        }
+      : {
+          filters: [{ type: "contract" as const, contractIds: [config.MARKET_CONTRACT_ID] }],
+          startLedger: currentLedger,
+          endLedger: windowEnd,
+          limit: config.EVENTS_PER_PAGE,
+        };
+
+    const response = await fetchWithRetry<rpc.Api.GetEventsResponse>(async () => {
+      return await server.getEvents(request);
     });
+
+    const events = response.events || [];
+    if (events.length === 0) {
+      if (response.latestLedger >= toLedger) break;
+      currentLedger = Math.max(currentLedger + 1, Math.min(response.latestLedger, windowEnd) + 1);
+      cursor = undefined;
+      continue;
+    }
+
+    await processEventsInChunks(events, EVENTS_PROCESSING_CHUNK_SIZE, async (event, eventIndex) => {
+      if (signal?.aborted) throw new Error("replay aborted");
+      let topics: any[];
+      let data: any;
+      try {
+        topics = event.topic.map((t: any) => scValToNative(t));
+        data = scValToNative(event.value);
+      } catch (err) {
+        await insertDeadLetterEvent(event, Number((event as any).eventIndex ?? eventIndex), err);
+        return;
+      }
+      await writeEventToDb(event.ledger, event.txHash, topics, data, Number((event as any).eventIndex ?? eventIndex));
+    });
+
+    totalProcessed += events.length;
+    const lastEventLedger = events[events.length - 1].ledger;
+
+    if (response.cursor && response.cursor !== cursor) {
+      cursor = response.cursor;
+    } else {
+      currentLedger = Math.max(lastEventLedger + 1, Math.min(response.latestLedger, windowEnd) + 1);
+      cursor = undefined;
+    }
+
+    if (lastEventLedger >= toLedger) break;
+  }
+
+  let recomputedBetCounts = false;
+  let recomputedTotals = false;
+  if (recomputeDerived) {
+    const { recomputeMarketBetCountsFromBets } = await import("./recomputeBetCounts.js");
+    const { recomputeMarketTotalsFromBets } = await import("./recomputeTotals.js");
+    await recomputeMarketBetCountsFromBets(db);
+    await recomputeMarketTotalsFromBets(db);
+    recomputedBetCounts = true;
+    recomputedTotals = true;
+  }
+
+  return {
+    fromLedger,
+    toLedger,
+    totalEventsProcessed: totalProcessed,
+    recomputedBetCounts,
+    recomputedTotals,
+  };
+}
+
+// Direct CLI entry point if executed directly
+if (
+  process.argv[1]?.endsWith("backfill.ts") ||
+  process.argv.includes("--reindex") ||
+  process.argv.includes("--inspect-range") ||
+  process.argv.includes("--replay-range")
+) {
+  const args = process.argv.slice(2);
+  const getArgValue = (flag: string): string | undefined => {
+    const idx = args.indexOf(flag);
+    return idx !== -1 && idx + 1 < args.length ? args[idx + 1] : undefined;
+  };
+
+  const isInspect = args.includes("--inspect-range") || args.includes("--inspect");
+  const isReplay = args.includes("--replay-range") || args.includes("--replay");
+  const fromStr = getArgValue("--from") ?? getArgValue("--from-ledger") ?? getArgValue("--start");
+  const toStr = getArgValue("--to") ?? getArgValue("--to-ledger") ?? getArgValue("--end");
+
+  if (isInspect || isReplay) {
+    if (!fromStr || !toStr) {
+      console.error("Usage: tsx indexer/src/backfill.ts --[inspect-range|replay-range] --from <ledger> --to <ledger>");
+      process.exit(1);
+    }
+    const fromLedger = parseInt(fromStr, 10);
+    const toLedger = parseInt(toStr, 10);
+
+    Promise.resolve()
+      .then(() => initConfig())
+      .then(async () => {
+        if (isInspect) {
+          console.log(`[inspect-range] Inspecting ledger range ${fromLedger}..${toLedger}...`);
+          const res = await inspectLedgerRange({ fromLedger, toLedger });
+          console.log(`[inspect-range] Result: on-chain events=${res.onChainEventCount}, db events=${res.dbEventCount}`);
+        } else {
+          console.log(`[replay-range] Replaying ledger range ${fromLedger}..${toLedger}...`);
+          const res = await replayLedgerRange({ fromLedger, toLedger });
+          console.log(`[replay-range] Replay completed: ${res.totalEventsProcessed} events processed`);
+        }
+      })
+      .then(() => pool.end())
+      .catch((err) => {
+        reportStartupFailure("ipredict-indexer", err);
+        pool.end().finally(() => {
+          process.exitCode = 1;
+        });
+      });
+  } else {
+    Promise.resolve()
+      // Configuration is validated here, explicitly, before the reindex reads it.
+      .then(() => initConfig())
+      .then(() => runFullReindex())
+      .then(() => pool.end())
+      .catch((err) => {
+        reportStartupFailure("ipredict-indexer", err);
+        pool.end().finally(() => {
+          process.exitCode = 1;
+        });
+      });
+  }
 }
 

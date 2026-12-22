@@ -6,12 +6,14 @@ import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { FiX } from "react-icons/fi";
 import WalletConnect from "@/components/wallet/WalletConnect";
+import ThemeToggle from "@/components/ui/ThemeToggle";
+import { t } from "@/i18n";
 
 const NAV_LINKS = [
-  { href: "/", label: "Home" },
-  { href: "/markets", label: "Markets" },
-  { href: "/leaderboard", label: "Leaderboard" },
-  { href: "/profile", label: "Profile" },
+  { href: "/", label: t.nav.home },
+  { href: "/markets", label: t.nav.markets },
+  { href: "/leaderboard", label: t.nav.leaderboard },
+  { href: "/profile", label: t.nav.profile },
 ];
 
 interface MobileMenuProps {
@@ -56,7 +58,7 @@ export default function MobileMenu({ isOpen, onClose }: MobileMenuProps) {
       >
         {/* Close button */}
         <div className="flex items-center justify-between h-16 px-4 border-b border-surface-border">
-          <Link href="/" onClick={onClose} aria-label="iPredict home" className="select-none">
+          <Link href="/" onClick={onClose} aria-label={t.nav.logoLabel} className="select-none">
             <Image
               src="/logo.png"
               alt="iPredict"
@@ -65,13 +67,16 @@ export default function MobileMenu({ isOpen, onClose }: MobileMenuProps) {
               className="rounded-lg"
             />
           </Link>
-          <button
-            onClick={onClose}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-surface-hover transition-colors"
-            aria-label="Close menu"
-          >
-            <FiX className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1">
+            <ThemeToggle />
+            <button
+              onClick={onClose}
+              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-surface-hover transition-colors"
+              aria-label={t.nav.closeMenu}
+            >
+              <FiX className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Nav links */}

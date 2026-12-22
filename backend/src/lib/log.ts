@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
+import { LOG_FIELDS, REQUEST_ID_HEADER, isValidRequestId, serializeError } from "@ipredict/shared";
 import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance } from "fastify";
 import type {
@@ -19,14 +21,12 @@ import type {
  * frontend → API hop — but only after validation, since it lands in log output.
  */
 
-/** Header carrying the correlation id, both inbound and outbound. */
-export const REQUEST_ID_HEADER = "x-request-id";
+// The request-id contract is shared with the oracle and indexer (issue #630).
+// Re-exported so existing backend imports keep working.
+export { MAX_REQUEST_ID_LENGTH, REQUEST_ID_HEADER, isValidRequestId } from "@ipredict/shared";
 
-/** Upper bound on an accepted inbound id; generated ids are 36 chars. */
-export const MAX_REQUEST_ID_LENGTH = 128;
-
-/** Conservative charset — keeps control characters out of log lines. */
-const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]+$/;
+/** Stellar account addresses must not appear in logged query strings. */
+const STELLAR_ADDRESS_PATTERN = /G[A-Z2-7]{55}/i;
 
 /** Headers that must never reach the logs verbatim. */
 export const REDACTED_HEADERS = [
@@ -71,6 +71,17 @@ export const DEFAULT_ALLOWED_QUERY_PARAMS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Redacts database connection credentials matching postgres://user:password@host:port/db
+ */
+export function redactDatabaseUrl(text: string): string {
+  if (!text) return text;
+  return text.replace(
+    /(postgres(?:ql)?:\/\/[^:]+:)([^@]+)(@)/gi,
+    "$1[redacted]$3"
+  );
+}
+
+/**
  * Redact sensitive query parameters in a URL using an allowlist strategy.
  *
  * Any query parameter whose name (case-insensitive) is not in `allowedParams`
@@ -97,10 +108,25 @@ export function sanitizeUrl(
     if (!param) return param;
     const eqIdx = param.indexOf("=");
     const rawKey = eqIdx === -1 ? param : param.slice(0, eqIdx);
-    const key = decodeURIComponent(rawKey).toLowerCase();
+    let key: string;
+    try {
+      key = decodeURIComponent(rawKey).toLowerCase();
+    } catch {
+      return `${rawKey}=[redacted]`;
+    }
 
     if (allowedParams.has(key)) {
-      return param;
+      const rawValue = eqIdx === -1 ? "" : param.slice(eqIdx + 1);
+      let value: string;
+      try {
+        value = decodeURIComponent(rawValue.replace(/\+/g, " "));
+      } catch {
+        return `${rawKey}=[redacted]`;
+      }
+
+      if (!STELLAR_ADDRESS_PATTERN.test(value)) {
+        return param;
+      }
     }
 
     return `${rawKey}=[redacted]`;
@@ -125,16 +151,6 @@ export interface RawRequestLike {
   headers: IncomingHttpHeaders;
 }
 
-/** True when `value` is safe to use as a correlation id. */
-export function isValidRequestId(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    value.length <= MAX_REQUEST_ID_LENGTH &&
-    REQUEST_ID_PATTERN.test(value)
-  );
-}
-
 /** Reuses a valid inbound correlation id, otherwise mints a fresh one. */
 export function resolveRequestId(header: string | string[] | undefined): string {
   const candidate = Array.isArray(header) ? header[0] : header;
@@ -146,14 +162,46 @@ export function genReqId(req: RawRequestLike): string {
   return resolveRequestId(req.headers[REQUEST_ID_HEADER]);
 }
 
+/** Options Fastify passes to its pino logger. */
 export interface LoggerOptions {
   level: string;
   redact: { paths: string[]; censor: string };
+  messageKey: string;
+  timestamp: () => string;
+  formatters: { level: (label: string) => { level: string } };
+  serializers: { error: (value: unknown) => unknown };
+  base: { service: string; pid: number; hostname: string };
+}
+
+/** Service name bound to every backend log line. */
+export const BACKEND_SERVICE_NAME = "backend";
+
+/**
+ * One structured line in the shared field format, for code that writes directly
+ * to the console rather than through the request logger (issue #630).
+ */
+export function formatLogLine(
+  level: "info" | "warn" | "error",
+  message: string,
+  fields: Record<string, unknown> = {},
+): string {
+  return JSON.stringify({
+    [LOG_FIELDS.timestamp]: new Date().toISOString(),
+    [LOG_FIELDS.level]: level,
+    [LOG_FIELDS.message]: message,
+    [LOG_FIELDS.service]: BACKEND_SERVICE_NAME,
+    ...fields,
+  });
 }
 
 /**
- * Logger options for the Fastify factory. Tests run silent so suites are not
- * drowned in request logs.
+ * Logger options for the Fastify factory (issue #630).
+ *
+ * The backend logs through Fastify's pino instance, which by default writes
+ * `msg`, numeric `level` and `time`. Those names are remapped to the shared
+ * field set (see `LOG_FIELDS` in `@ipredict/shared`) so one query works across
+ * services: `message`, a string `level` and an ISO `timestamp`. Application
+ * errors go under `error`. Tests run silent so suites are not drowned in logs.
  */
 export function createLoggerOptions(env: NodeJS.ProcessEnv = process.env): LoggerOptions {
   const level = env.NODE_ENV === "test" ? "silent" : (env.LOG_LEVEL ?? "info");
@@ -161,11 +209,40 @@ export function createLoggerOptions(env: NodeJS.ProcessEnv = process.env): Logge
   return {
     level,
     redact: { paths: REDACTED_HEADERS, censor: "[redacted]" },
+    messageKey: LOG_FIELDS.message,
+    // pino accepts a JSON fragment that begins with a comma; the key is ours.
+    timestamp: () => `,"${LOG_FIELDS.timestamp}":"${new Date().toISOString()}"`,
+    formatters: { level: (label) => ({ [LOG_FIELDS.level]: label }) },
+    serializers: { error: serializeLogError },
+    base: { service: BACKEND_SERVICE_NAME, pid: process.pid, hostname: hostname() },
   };
+}
+
+/** Serialises an Error under the `error` key; any other value passes through. */
+export function serializeLogError(value: unknown): unknown {
+  return value instanceof Error ? serializeError(value) : value;
 }
 
 export interface RequestLoggingOptions {
   allowedQueryParams?: ReadonlySet<string>;
+  /** Requests whose duration meets or exceeds this threshold emit a warn log. */
+  slowRequestThresholdMs?: number;
+}
+
+export const DEFAULT_SLOW_REQUEST_THRESHOLD_MS = 1000;
+
+export function resolveSlowRequestThresholdMs(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const parsed = Number(env.SLOW_REQUEST_THRESHOLD_MS);
+  if (
+    env.SLOW_REQUEST_THRESHOLD_MS !== undefined &&
+    Number.isFinite(parsed) &&
+    parsed >= 0
+  ) {
+    return parsed;
+  }
+  return DEFAULT_SLOW_REQUEST_THRESHOLD_MS;
 }
 
 /** Symbol used to attach measured payload size to Fastify Reply */
@@ -185,6 +262,8 @@ export function registerRequestLogging(
   options: RequestLoggingOptions = {},
 ): void {
   const allowedQueryParams = options.allowedQueryParams ?? DEFAULT_ALLOWED_QUERY_PARAMS;
+  const slowRequestThresholdMs =
+    options.slowRequestThresholdMs ?? resolveSlowRequestThresholdMs();
 
   app.addHook("onRequest", async (request, reply) => {
     reply.header(REQUEST_ID_HEADER, request.id);
@@ -221,6 +300,8 @@ export function registerRequestLogging(
     const routePattern = resolveRoutePattern(request);
     const sanitizedUrl = sanitizeUrl(request.url, allowedQueryParams);
 
+    const durationMs = Math.round(reply.elapsedTime || 0);
+
     request.log.info(
       {
         requestId: request.id,
@@ -229,12 +310,26 @@ export function registerRequestLogging(
         route: routePattern,
         routePattern,
         statusCode: reply.statusCode,
-        responseTimeMs: Math.round(reply.elapsedTime || 0),
+        responseTimeMs: durationMs,
         responseSize: Math.max(0, responseSize),
         ip: request.ip,
       },
       "request completed",
     );
+
+    if (durationMs >= slowRequestThresholdMs) {
+      request.log.warn(
+        {
+          requestId: request.id,
+          method: request.method,
+          route: routePattern,
+          statusCode: reply.statusCode,
+          durationMs,
+          thresholdMs: slowRequestThresholdMs,
+        },
+        "slow request",
+      );
+    }
   });
 
   app.addHook("onError", async (request, _reply, error) => {
@@ -243,7 +338,7 @@ export function registerRequestLogging(
         requestId: request.id,
         method: request.method,
         url: sanitizeUrl(request.url, allowedQueryParams),
-        err: error,
+        error,
       },
       "request failed",
     );
@@ -274,9 +369,7 @@ export interface SlowQueryLogEntry {
  */
 export function logSlowQuery(entry: SlowQueryLogEntry): void {
   console.warn(
-    JSON.stringify({
-      level: "warn",
-      msg: "slow db query",
+    formatLogLine("warn", "slow db query", {
       durationMs: Math.round(entry.durationMs * 10) / 10,
       thresholdMs: entry.thresholdMs,
       query: entry.query,

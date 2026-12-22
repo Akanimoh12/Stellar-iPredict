@@ -51,6 +51,16 @@ export interface AmbiguousTallyAlert {
 
 export type AmbiguousTallyAlertSender = (alert: AmbiguousTallyAlert) => Promise<void>;
 
+export interface BetPatternAlert {
+  marketId: string;
+  windowStart: string;
+  bettorCount: number;
+  recentNetAmount: string;
+  sameSideShare: string;
+}
+
+export type BetPatternAlertSender = (alert: BetPatternAlert) => Promise<void>;
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -109,60 +119,6 @@ function meetsMinSeverity(sev: Severity, minSev: Severity): boolean {
   return SEVERITY_RANK[sev] <= SEVERITY_RANK[minSev];
 }
 
-// ── Severity ──────────────────────────────────────────────────────────────────
-
-/**
- * SEV1 — user funds at risk (bond discrepancy, unresolved market with funds locked).
- * SEV2 — persistent, non-fund failure (5+ consecutive submit failures).
- * SEV3 — likely transient (few failures, circuit breaker open but no fund risk).
- */
-export type AlertSeverity = "SEV1" | "SEV2" | "SEV3";
-
-const SEVERITY_ORDER: AlertSeverity[] = ["SEV3", "SEV2", "SEV1"];
-
-function severityIndex(s: AlertSeverity): number {
-  return SEVERITY_ORDER.indexOf(s);
-}
-
-function meetsMinSeverity(actual: AlertSeverity, min: AlertSeverity): boolean {
-  return severityIndex(actual) >= severityIndex(min);
-}
-
-// ── Alert payload ─────────────────────────────────────────────────────────────
-
-export interface AlertPayload {
-  marketId?: string;
-  attempts?: number;
-  error?: Error | unknown;
-  holdsFunds?: boolean;
-  /** Additional free-form context fields. */
-  [key: string]: unknown;
-}
-
-/** A complete alert ready to route. */
-export interface Alert {
-  type: string;
-  severity: AlertSeverity;
-  /** The entity this alert concerns — used as the deduplication key alongside `type`. */
-  entityId: string;
-  payload: AlertPayload;
-  /** ISO-8601 timestamp when this occurrence was first detected. */
-  firedAt: string;
-  /** True when this notification is a resolution (the condition cleared). */
-  resolved?: boolean;
-  /**
-   * Groups alerts of the same (type, severity) detected in the same poll cycle.
-   * Consumers can thread webhook messages by this value.
-   */
-  groupKey?: string;
-  /**
-   * Direct link to the runbook procedure for this alert type. Embedded in
-   * every webhook payload so an engineer has the procedure at hand without
-   * needing to search for documentation.
-   */
-  runbook_url?: string;
-}
-
 // ── Classify severity ─────────────────────────────────────────────────────────
 
 /**
@@ -201,6 +157,12 @@ interface DedupeEntry {
 
 /** Default cooldown: do not re-fire the same (marketId, severity) within 15 minutes. */
 const DEFAULT_COOLDOWN_MS = 15 * 60 * 1_000;
+
+/**
+ * Hard cap on cooldown bookkeeping (issue #635). Without it, one distinct
+ * market ID per alert would grow the map for the lifetime of the process.
+ */
+const MAX_DEDUPE_ENTRIES = 1_000;
 
 function makeDedupeKey(marketId: string, severity: Severity, channelIndex: number): DedupeKey {
   return `${severity}:${marketId}:${channelIndex}`;
@@ -250,6 +212,24 @@ export function createAlertRouter(options: AlertRouterOptions): AlertSender {
   const dedupeMap = new Map<DedupeKey, DedupeEntry>();
   const inFlight = new Map<DedupeKey, Promise<void>>();
 
+  const rememberDelivery = (key: DedupeKey): void => {
+    if (cooldownMs <= 0) return;
+    if (dedupeMap.size >= MAX_DEDUPE_ENTRIES) {
+      // Evict the least recently fired key. An alert older than the cooldown
+      // is no longer suppressing anything, so it is always safe to forget.
+      let oldestKey: DedupeKey | undefined;
+      let oldestAt = Number.POSITIVE_INFINITY;
+      for (const [candidate, entry] of dedupeMap) {
+        if (entry.lastFiredAt < oldestAt) {
+          oldestAt = entry.lastFiredAt;
+          oldestKey = candidate;
+        }
+      }
+      if (oldestKey !== undefined) dedupeMap.delete(oldestKey);
+    }
+    dedupeMap.set(key, { lastFiredAt: Date.now() });
+  };
+
   return async (alert) => {
     const severity = classifyAlertSeverity(alert);
     const payload: AlertPayload = {
@@ -298,9 +278,7 @@ export function createAlertRouter(options: AlertRouterOptions): AlertSender {
           for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
             try {
               await ch.send(payload);
-              if (cooldownMs > 0) {
-                dedupeMap.set(key, { lastFiredAt: Date.now() });
-              }
+              rememberDelivery(key);
               return;
             } catch (err) {
               const error = err instanceof Error ? err.message : String(err);
@@ -425,6 +403,7 @@ export function createAmbiguousTallyAlertSender(
       logger?.error("ambiguous council tally requires manual review", payload);
       return;
     }
+
     try {
       await deliverWebhookWithRetry(
         webhookUrl,
@@ -616,4 +595,41 @@ async function deliverMonitoringAlertWebhook(
   logger?: Logger,
 ): Promise<void> {
   await deliverWebhookWithRetry(webhookUrl, payload, logger, "ipredict-oracle-monitoring-alerts/1.0");
+}
+
+/** Routes a detected betting pattern to review without intervening in a market. */
+export function createBetPatternAlertSender(
+  webhookUrl: string | undefined,
+  logger?: Logger,
+  fetchImpl: typeof fetch = fetch,
+): BetPatternAlertSender {
+  return async (alert) => {
+    const payload = {
+      type: "indexer.bet_pattern.detected",
+      action: "manual_review_only",
+      ...alert,
+    };
+    if (!webhookUrl) {
+      logger?.warn("betting pattern requires manual review", payload);
+      return;
+    }
+    try {
+      const response = await fetchImpl(webhookUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) {
+        logger?.error("betting pattern alert webhook returned non-2xx", {
+          marketId: alert.marketId,
+          status: response.status,
+        });
+      }
+    } catch (error) {
+      logger?.error("failed to deliver betting pattern alert webhook", {
+        marketId: alert.marketId,
+        error,
+      });
+    }
+  };
 }

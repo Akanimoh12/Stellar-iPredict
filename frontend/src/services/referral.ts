@@ -33,35 +33,39 @@ function stringVal(s: string): xdr.ScVal {
 
 // ── Display name decoder ─────────────────────────────────────────────────────
 
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const HEX_STRING = /^(?:[0-9a-fA-F]{2})+$/;
+const CONTROL_CHARS = /\p{Cc}/u;
+
+/** Hex string → bytes. O(n) time, O(n/2) space; no string concatenation. */
+function hexToBytes(hex: string): Uint8Array {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
 /**
- * Soroban String values can arrive as hex-encoded bytes when the SDK cannot
- * decode them as UTF-8. This function normalises them back to human-readable.
- * - If the value is already valid UTF-8 text → return as-is.
- * - If it looks like a hex string (all hex chars, even length) → decode it.
- * - If it's just bytes → ignore and return empty.
+ * Soroban String values can arrive as hex-encoded UTF-8 bytes when the SDK
+ * cannot decode them directly. This normalises them back to human-readable text.
+ * - Not an even-length hex string → return as-is (already a name).
+ * - Hex that is valid UTF-8 with no control characters → decoded text
+ *   (multi-byte names such as "Zoë" or emoji survive intact).
+ * - Hex that is not valid UTF-8, or decodes to control characters → return raw.
  */
 function decodeDisplayName(raw: unknown): string {
   if (!raw) return "";
   if (typeof raw !== "string") return String(raw);
+  if (!HEX_STRING.test(raw)) return raw;
 
-  // If it already looks like a normal name (printable, non-hex), return it
-  if (/[^0-9a-f]/i.test(raw)) return raw;
-
-  // Looks hex-only — try decoding
-  if (raw.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(raw)) {
-    try {
-      let decoded = "";
-      for (let i = 0; i < raw.length; i += 2) {
-        decoded += String.fromCharCode(parseInt(raw.slice(i, i + 2), 16));
-      }
-      // Only return if result is printable ASCII / common UTF-8
-      if (/^[\x20-\x7EÀ-ɏ]+$/.test(decoded)) return decoded;
-    } catch {
-      // fall through
-    }
+  try {
+    const decoded = UTF8_DECODER.decode(hexToBytes(raw));
+    return CONTROL_CHARS.test(decoded) ? raw : decoded;
+  } catch {
+    // TextDecoder with `fatal: true` throws TypeError on invalid UTF-8
+    return raw;
   }
-
-  return raw;
 }
 
 // ── Write functions ───────────────────────────────────────────────────────────

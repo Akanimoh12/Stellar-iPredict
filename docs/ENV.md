@@ -30,6 +30,10 @@ All Node services utilize [`loadSecrets()`](../shared/src/secrets.ts) before con
 | `LOG_LEVEL` | All | Optional | `info` | Logging verbosity: `debug`, `info`, `warn`, `error`. |
 | `SECRETS_BACKEND` | `backend`, `indexer`, `oracle` | Optional | `env` | Source of secrets: `env` (ambient), `env-file` (reads `SECRETS_ENV_FILE`), or `vault`. |
 | `SECRETS_ENV_FILE` | `backend`, `indexer`, `oracle` | Optional | `.env` | File path when `SECRETS_BACKEND=env-file`. |
+| `RPC_CIRCUIT_FAILURE_THRESHOLD` | `indexer`, `oracle` | Optional | `3` | Consecutive exhausted RPC retry budgets before the shared breaker opens (#637). |
+| `RPC_CIRCUIT_RESET_TIMEOUT_MS` | `indexer`, `oracle` | Optional | `30000` (30s) | How long the breaker stays open before one recovery probe (#637). |
+| `RPC_CIRCUIT_HALF_OPEN_SUCCESSES` | `indexer`, `oracle` | Optional | `1` | Successful probes required to close the breaker (#637). |
+| `HEAP_SNAPSHOT_DIR` | `indexer`, `oracle` | Optional | `heap-snapshots` | Snapshot output directory for both services' `/debug/heap-snapshot` endpoint (#635). |
 
 ---
 
@@ -43,6 +47,7 @@ Deployed Soroban contract addresses (C... format) from deployment manifests (`de
 | `TOKEN_CONTRACT_ID` | `backend`, `indexer` | Optional | IPRED token contract identifier. |
 | `REFERRAL_CONTRACT_ID` | `backend`, `indexer` | Optional | Referral registry contract identifier. |
 | `LEADERBOARD_CONTRACT_ID` | `backend`, `indexer` | Optional | Leaderboard and points contract identifier. |
+| `EXPECTED_WASM_HASHES` | `backend`, `oracle` | **Yes** | Pinned `contractId=sha256hex` pairs, comma-separated, verified against the deployed WASM at startup. A mismatch logs a SEV1 alert but does not block startup. See [DEPLOYMENT-GUIDE.md § Contract WASM integrity](DEPLOYMENT-GUIDE.md#8-contract-wasm-integrity). |
 
 ---
 
@@ -53,11 +58,14 @@ Deployed Soroban contract addresses (C... format) from deployment manifests (`de
 |---|---|---|---|
 | `PORT` | Optional | `4000` | Port for the HTTP API server to listen on. |
 | `HOST` | Optional | `0.0.0.0` | Host interface to bind HTTP server to. |
-| `CORS_ORIGINS` | **Yes** | Localhost only | Comma-separated list of allowed browser origins (no wildcards allowed when credentials enabled). |
+| `CORS_ORIGINS` | **Yes** | Localhost only | Comma-separated list of allowed browser origins (wildcard entries are rejected during startup validation). |
+| `CORS_CREDENTIALS` | Optional | `false` | Enables credentialed CORS. Wildcard origins are rejected during startup validation. |
 | `TRUSTED_PROXIES` | Optional | `127.0.0.1/32,::1/128` | Comma-separated CIDR ranges of reverse proxies allowed for `X-Forwarded-For` resolution. |
 | `BODY_LIMIT_BYTES` | Optional | `16384` (16 KiB) | Global maximum request payload size in bytes (returns 413 if exceeded). |
 | `REQUEST_TIMEOUT_MS` | Optional | `30000` (30s) | Server-side request processing timeout in milliseconds. |
 | `CONNECTION_TIMEOUT_MS` | Optional | `10000` (10s) | Socket connection timeout in milliseconds. |
+| `SLOW_REQUEST_THRESHOLD_MS` | Optional | `1000` (1s) | Requests at or above this duration emit a structured warn log with route, status, duration, and request ID. |
+| `OPENAPI_PUBLIC` | Optional | `true` outside production, `false` in production | Serve the OpenAPI spec at `/api/docs`. Internal routes are never included. See [SECURITY_BACKEND.md](SECURITY_BACKEND.md#api-surface-hardening). |
 
 ### Database Pool Tuning
 | Variable | Required (Prod) | Default | Description |
@@ -99,6 +107,14 @@ Deployed Soroban contract addresses (C... format) from deployment manifests (`de
 | `EVENTS_PER_PAGE` | Optional | `200` | Maximum event batch size per RPC query page (positive integer, at most `1000`). Values above `1000` are rejected at startup to bound backfill memory usage. |
 | `METRICS_PORT` | Optional | `9091` | Port exposing Prometheus metrics (`GET /metrics`). |
 | `METRICS_HOST` | Optional | `0.0.0.0` | Bind host for metrics endpoint. |
+| `HEAP_SNAPSHOT_DIR` | Optional | `heap-snapshots` | Directory for `POST /debug/heap-snapshot` captures (#635). |
+| `BACKPRESSURE_MIN_POLL_INTERVAL_MS` | Optional | `1000` | Fastest adaptive poll interval (#636). |
+| `BACKPRESSURE_MAX_POLL_INTERVAL_MS` | Optional | `60000` | Slowest adaptive poll interval when the DB is saturated (#636). |
+| `BACKPRESSURE_MIN_EVENTS_PER_PAGE` | Optional | `25` | Smallest adaptive event page (#636). |
+| `BACKPRESSURE_PRESSURE_RATIO` | Optional | `0.8` | Iteration duration / poll interval that counts as pressure (#636). |
+| `BACKPRESSURE_RECOVERY_RATIO` | Optional | `0.4` | Iteration duration / poll interval that counts as recovery (#636). |
+| `BACKPRESSURE_SUSTAINED_SAMPLES` | Optional | `3` | Consecutive slow iterations before alerting (#636). |
+| `BACKPRESSURE_RECOVERY_SAMPLES` | Optional | `5` | Consecutive fast iterations before widening the page again (#636). |
 
 ---
 
@@ -153,7 +169,7 @@ and lets a delisted symbol be marked unservable. See
 | `MARKET_MAPPABILITY_OVERRIDES` | Optional | — | JSON object with `symbols`, `categories` and/or `unsupported`. Re-read on every lookup. |
 | `MARKET_MAPPABILITY_OVERRIDES_FILE` | Optional | — | Path to a JSON file with the same shape. Mount it and edit in place; no restart needed. |
 | `MARKET_PARAMS_FILE` | Optional | — | JSON of market id → adapter params, for the unmappable sweep. The database does not store these. |
-| `UNMAPPABLE_SWEEP_WINDOW_SECONDS` | Optional | `2592000` (30d) | How far ahead `GET /api/markets/unmappable` looks. |
+| `UNMAPPABLE_SWEEP_WINDOW_SECONDS` | Optional | `2592000` (30d) | How far ahead `GET /api/v1/markets/unmappable` looks. |
 | `UNMAPPABLE_SWEEP_LIMIT` | Optional | `100` | Maximum candidate rows returned by that endpoint. |
 
 Malformed override JSON is an error naming the source, not a silent fallback.

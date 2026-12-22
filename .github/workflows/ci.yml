@@ -13,7 +13,21 @@ permissions:
   actions: read
   checks: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  alertmanager-config-test:
+    name: Alertmanager configuration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Validate Alertmanager config, routing, and inhibition
+        run: bash infra/test-alertmanager.sh
+
   secret-scan:
     name: Secret scan
     runs-on: ubuntu-latest
@@ -52,23 +66,23 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
-        working-directory: frontend
         run: npm ci
 
       - name: Run lint
-        working-directory: frontend
-        run: npm run lint
+        run: npm run lint:frontend
 
       - name: Run tests
-        working-directory: frontend
-        run: npm test
+        run: npm run test:frontend
 
       - name: Build production bundle
-        working-directory: frontend
-        run: npm run build
+        run: npm run build:frontend
+
+      - name: Check frontend bundle budgets
+        if: matrix.node-version == 22
+        run: npm run bundle:budget:frontend
 
       - name: Upload build artifact
         if: matrix.node-version == 22
@@ -111,6 +125,36 @@ jobs:
         working-directory: contracts
         run: cargo test --workspace
 
+      - name: Run clippy
+        working-directory: contracts
+        run: cargo clippy --workspace --target wasm32-unknown-unknown --release -- -D warnings
+
+      - name: Check formatting
+        working-directory: contracts
+        run: cargo fmt --check --workspace
+
+      - name: Build contract WASM
+        working-directory: contracts
+        run: cargo build --release --target wasm32-unknown-unknown --workspace
+
+      - name: Verify committed WASM hashes match the build (#1168)
+        working-directory: contracts
+        run: ../scripts/verify-wasm-hashes.sh
+
+      - name: Check contract WASM sizes
+        working-directory: contracts
+        run: |
+          for wasm in target/wasm32-unknown-unknown/release/*.wasm; do
+            size=$(stat -c%s "$wasm")
+            echo "$(basename "$wasm"): ${size} bytes"
+          done
+
+      - name: Run cargo audit
+        working-directory: contracts
+        run: |
+          cargo audit || true
+
+
   # ─── Job 3: Backend Node package check ─────────────────────────────────────
   backend-check:
     name: Backend API (Node 22)
@@ -148,6 +192,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: Install root and shared dependencies
         run: npm ci
@@ -155,6 +200,11 @@ jobs:
       - name: Typecheck backend
         working-directory: backend
         run: npm run typecheck
+
+      - name: Check API reference matches the OpenAPI spec
+        # Fails when docs/API.md is stale; regenerate with `npm run docs:api`.
+        working-directory: backend
+        run: npm run docs:api:check
 
       - name: Run backend tests with coverage
         working-directory: backend
@@ -199,6 +249,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -258,6 +309,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -310,11 +362,37 @@ jobs:
       - name: Run cross-package tests
         # Runs the i128 precision boundaries and the smoke suite's own tests.
         # No Postgres or Redis: every database is a fake, by design.
+        # vitest.config.ts retries failures once and reports tests that passed
+        # on retry (the flaky-test detector) in the log and job summary.
         run: npm run test:cross
 
       - name: Smoke suite lists cleanly
         # The CLI must stay runnable as a deployment gate.
         run: npm run smoke:list
+
+  # ─── Job: Docker Compose local environment E2E (Issue #1002) ─────────────────
+  # Boots the real dev stack, applies migrations, runs a scripted market
+  # lifecycle against Postgres, and asserts the resulting database state.
+  local-e2e:
+    name: Local environment E2E (Docker Compose)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run local environment lifecycle
+        run: npm run test:e2e:local
 
   # ─── Job 6: Database package & Migration Idempotency check ───────────────────
   db-migrations-check:
@@ -414,10 +492,10 @@ jobs:
 
       - name: Run dependency vulnerability scan (Backend, Oracle, Indexer, DB, Frontend, Shared)
         run: |
-          # The root lockfile covers all backend workspaces; frontend is separate.
           npm audit --audit-level=high
-          cd frontend
-          npm audit --audit-level=high
+
+      - name: Audit dependency licenses
+        run: npm run license:check
 
   # ─── Job 9: TypeScript Typecheck across all workspaces ───────────────────────
   typecheck:
@@ -428,14 +506,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - name: Setup Node environment
+        uses: ./.github/actions/setup-node-env
         with:
           node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
 
       - name: Typecheck all workspaces
         run: npm run typecheck
@@ -447,14 +521,58 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Setup Node.js 22
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - name: Setup Node environment
+        uses: ./.github/actions/setup-node-env
         with:
           node-version: 22
-          cache: npm
-      - name: Install workspace dependencies
-        run: npm ci
       - name: Build shared types
         run: npm run build --workspace=@ipredict/shared
       - name: Validate API response contracts
         run: npm run test:contract --workspace=ipredict-backend
+
+  # ─── Job 11: CodeQL Static Analysis ──────────────────────────────────────────
+  codeql-analysis:
+    name: CodeQL Analysis
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ['javascript-typescript']
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+
+  # ─── Job 12: Docker Build & Security Scan ────────────────────────────────────
+  docker-build-scan:
+    name: Docker Image Build & Trivy Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Backend image
+        run: |
+          docker build -t ipredict-backend:test -f backend/Dockerfile backend/
+
+      - name: Scan Backend image with Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ipredict-backend:test
+          format: 'table'
+          exit-code: '0'
+          severity: 'CRITICAL,HIGH'
+
+

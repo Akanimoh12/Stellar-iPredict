@@ -8,11 +8,12 @@ import LeaderboardTable from "@/components/leaderboard/LeaderboardTable";
 import Skeleton from "@/components/ui/Skeleton";
 import EmptyState from "@/components/ui/EmptyState";
 import ErrorBoundary from "@/components/ui/ErrorBoundary";
-import { FiAward } from "react-icons/fi";
+import { FiAlertTriangle, FiAward } from "react-icons/fi";
+import { t } from "@/i18n";
 
 export default function LeaderboardPage() {
   const [tab, setTab] = useState<LeaderboardTab>("top_predictors");
-  const { data: players, loading, error } = useLeaderboard(tab);
+  const { data: players, loading, error, refetch } = useLeaderboard(tab);
   const { publicKey } = useWallet();
 
   return (
@@ -42,7 +43,7 @@ export default function LeaderboardPage() {
       </div>
 
       {/* Content */}
-      <ErrorBoundary fallbackTitle="Leaderboard failed to load">
+      <ErrorBoundary fallbackTitle={t.leaderboard.fallbackTitle}>
         {loading ? (
           <div className="card space-y-4">
             {Array.from({ length: 8 }).map((_, i) => (
@@ -55,15 +56,18 @@ export default function LeaderboardPage() {
             ))}
           </div>
         ) : error ? (
-          <div className="card text-center py-10">
-            <p className="text-accent-red mb-2">Failed to load leaderboard</p>
-            <p className="text-sm text-slate-500">{error}</p>
-          </div>
+          <EmptyState
+            title={t.leaderboard.error[tab].title}
+            description={`${t.leaderboard.error[tab].description} ${error}`}
+            icon={FiAlertTriangle}
+            action={{ label: t.common.retry, onClick: refetch }}
+          />
         ) : players.length === 0 ? (
           <EmptyState
-            title="No rankings yet"
-            description="Be the first to place a prediction and claim the top spot!"
+            title={t.leaderboard.empty[tab].title}
+            description={t.leaderboard.empty[tab].description}
             icon={FiAward}
+            action={{ label: t.common.refresh, onClick: refetch }}
           />
         ) : (
           <div className="card">

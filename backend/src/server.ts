@@ -7,6 +7,7 @@ import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import compress from "@fastify/compress";
 import { registerApiRoutes } from "./api/index.js";
+import { registerVersionedWithLegacyAlias } from "./api/versioning.js";
 import { registerOpenApi } from "./api/openapi.js";
 import { healthRoutes, markShuttingDown } from "./api/health.js";
 import {
@@ -21,14 +22,19 @@ import {
   createLoggerOptions,
   genReqId,
   registerRequestLogging,
+  resolveSlowRequestThresholdMs,
 } from "./lib/log.js";
 import { config } from "./config/index.js";
+import { pingDb, withHealthTimeout } from "./db/health.js";
+import { pingRedis } from "./db/redis.js";
 
 import { createMarketsRoutes } from "./api/markets.js";
+import { registerLiveMarketRoutes, broadcastMarketUpdate } from "./api/live.js";
 import { registerStatsRoutes } from "./api/stats.js";
 import { registerStatusRoutes } from "./api/status.js";
 import { registerOracleRoutes } from "./api/oracle.js";
 import { registerRateLimiter } from "./cache/rateLimiter.js";
+import { registerCacheControlHook } from "./cache/cacheControl.js";
 import { registerMetricsHook, registerMetricsEndpoint } from "./metrics.js";
 import { registerCancellationHook } from "./lib/cancellation.js";
 import { startWebhookDispatcher } from "./api/webhookDispatcher.js";
@@ -41,6 +47,7 @@ export {
   parseCorsOrigins,
   validateCorsAllowlist,
   validateCorsOrigin,
+  broadcastMarketUpdate,
 };
 
 declare module "fastify" {
@@ -72,6 +79,30 @@ export const DEFAULT_CONNECTION_TIMEOUT_MS = 10000;
  */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
 
+/**
+ * Canonical specification of security headers enforced by helmet on all responses.
+ * Locked down for a JSON API: nothing is rendered, so every content source is denied
+ * and the API cannot be framed (issue #602).
+ */
+export const EXPECTED_SECURITY_HEADERS = {
+  "content-security-policy":
+    "default-src 'none';base-uri 'none';form-action 'none';frame-ancestors 'none'",
+  "cross-origin-opener-policy": "same-origin",
+  "cross-origin-resource-policy": "cross-origin",
+  "origin-agent-cluster": "?1",
+  "referrer-policy": "no-referrer",
+  "strict-transport-security": "max-age=15552000; includeSubDomains",
+  "x-content-type-options": "nosniff",
+  "x-dns-prefetch-control": "off",
+  "x-download-options": "noopen",
+  "x-frame-options": "SAMEORIGIN",
+  "x-permitted-cross-domain-policies": "none",
+  "x-xss-protection": "0",
+} as const;
+
+export type SecurityHeaderName = keyof typeof EXPECTED_SECURITY_HEADERS;
+
+
 export interface ServerConfig {
   port: number;
   host: string;
@@ -91,6 +122,12 @@ export interface BuildServerOptions {
   logger?: FastifyServerOptions["logger"];
   /** Required PostgreSQL connection pool (issue #471). */
   pool: Pool;
+  /**
+   * Optional read-replica pool. Tolerant read endpoints (markets, leaderboard,
+   * stats) use this when provided; it falls back to `pool` when omitted, so
+   * deployments without a replica are unchanged.
+   */
+  readPool?: Pool;
   /** Redis client for cache-aside reads. When omitted, routes hit the DB directly. */
   redis?: Redis;
   /** Global request body limit in bytes. Defaults to 16 KiB (issue #473). */
@@ -99,6 +136,10 @@ export interface BuildServerOptions {
   connectionTimeout?: number;
   /** Request timeout in milliseconds. Defaults to 30s (issue #474). */
   requestTimeout?: number;
+  /** Slow-request warning threshold in milliseconds. Defaults to 1000ms. */
+  slowRequestThresholdMs?: number;
+  /** Serve the OpenAPI spec at /api/docs. Defaults to `config.OPENAPI_PUBLIC` (#603). */
+  exposeDocs?: boolean;
 }
 
 export interface GracefulShutdownOptions {
@@ -120,8 +161,12 @@ export const DEFAULT_DRAIN_TIMEOUT_MS = 10_000;
 
 export function buildServer(options: BuildServerOptions): FastifyInstance {
   const databasePool = options.pool;
+  // Tolerant reads go to the replica when one is configured. `readPool` is a
+  // lazy routing proxy (db/pool.ts): with no replica URL it resolves to the
+  // primary, so passing it is safe in every environment.
+  const readDatabasePool = options.readPool ?? databasePool;
   const redis = options.redis;
-  const corsCredentials = options.corsCredentials ?? false;
+  const corsCredentials = options.corsCredentials ?? config.CORS_CREDENTIALS;
   const allowedOrigins =
     options.corsOrigins ?? parseCorsOrigins(process.env.CORS_ORIGINS, { credentials: corsCredentials });
 
@@ -131,6 +176,8 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
       const server = Fastify({
     logger: options.logger ?? createLoggerOptions(),
     genReqId,
+    // Same request-id key the shared logger uses (issue #630).
+    requestIdLogLabel: LOG_FIELDS.requestId,
     // The onResponse hook in registerRequestLogging is the single per-request
     // log line; Fastify's built-in pair would just duplicate it.
     disableRequestLogging: true,
@@ -192,7 +239,10 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
   });
   server.decorate("registeredRoutes", registeredRoutes);
 
-  registerRequestLogging(server);
+  registerRequestLogging(server, {
+    slowRequestThresholdMs:
+      options.slowRequestThresholdMs ?? resolveSlowRequestThresholdMs(),
+  });
   registerMetricsHook(server);
   // The one route deliberately registered ahead of CORS and the not-found
   // handler: an unauthorized scrape must get the same 404 as an unknown path,
@@ -295,7 +345,9 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
   // after this: registerOpenApi's onRoute hook only sees routes registered
   // after it is attached, so anything registered above it silently disappears
   // from the generated spec (#476).
-  registerOpenApi(server);
+  // Exposure is a deliberate per-environment decision (#603): on outside
+  // production, opt-in via OPENAPI_PUBLIC in production.
+  registerOpenApi(server, { expose: options.exposeDocs ?? config.OPENAPI_PUBLIC });
 
   // Routes go in a plugin registered after registerOpenApi, not directly on the
   // root instance: plugins load in registration order, so this guarantees the
@@ -322,16 +374,23 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
       }
     );
 
-    registerLeaderboardRoutes(routes, databasePool, redis);
-    registerStatsRoutes(routes, databasePool, redis);
     if (databasePool) {
       registerOracleRoutes(routes, databasePool);
     }
 
-    createMarketsRoutes(routes, databasePool, redis);
+    // Public read routes (#1175): served under /api/v1, with the historical
+    // unversioned /api paths kept as deprecated aliases that return identical
+    // bodies plus Deprecation/Sunset/Link headers. See ./api/versioning.ts.
+    registerVersionedWithLegacyAlias(routes, (scope, basePath) => {
+      registerLeaderboardRoutes(scope, readDatabasePool, redis, basePath);
+      registerStatsRoutes(scope, readDatabasePool, redis, basePath);
+      createMarketsRoutes(scope, readDatabasePool, redis, basePath);
+      registerLiveMarketRoutes(scope, readDatabasePool, redis, basePath);
+    });
   });
 
   // Readiness probe: verifies DB and Redis are reachable.
+  // maintenanceState is set via decorate() above (if Redis is available).
   server.register(healthRoutes);
 
   // Public status feed for an external status page. Unversioned alongside the
@@ -400,7 +459,7 @@ export function registerGracefulShutdown(
       await Promise.race([closePromise, drainTimeout]);
     } catch (error) {
       failure = error;
-      server.log.error({ err: error, signal }, "Error closing HTTP server during shutdown");
+      server.log.error({ error, signal }, "Error closing HTTP server during shutdown");
     }
 
     if (timedOut) {
@@ -429,12 +488,12 @@ export function registerGracefulShutdown(
         await shutdownFn();
       } catch (error) {
         failure ??= error;
-        server.log.error({ err: error, signal }, "Error closing database pool during shutdown");
+        server.log.error({ error, signal }, "Error closing database pool during shutdown");
       }
     }
 
     if (failure) {
-      server.log.error({ err: failure, signal }, "Graceful shutdown failed");
+      server.log.error({ error: failure, signal }, "Graceful shutdown failed");
       if (exitProcess) {
         process.exit(1);
       }
@@ -453,11 +512,52 @@ export function registerGracefulShutdown(
   }
 }
 
+/**
+ * Startup check that each contract the API reports on still runs its pinned,
+ * audited WASM (#610). Logs only: a mismatch is an error line, never a failed
+ * start — see docs/DEPLOYMENT-GUIDE.md § "Contract WASM integrity".
+ */
+export async function verifyDeployedWasm(
+  log: FastifyInstance["log"],
+  settings: {
+    contractIds?: string[];
+    expectedHashes?: string;
+    fetchWasm?: (contractId: string) => Promise<Uint8Array>;
+  } = {},
+): Promise<WasmCheckResult[]> {
+  const contractIds =
+    settings.contractIds ??
+    [
+      config.MARKET_CONTRACT_ID,
+      config.TOKEN_CONTRACT_ID,
+      config.REFERRAL_CONTRACT_ID,
+      config.LEADERBOARD_CONTRACT_ID,
+    ].filter((id): id is string => Boolean(id));
+  const expected = parseExpectedWasmHashes(settings.expectedHashes ?? config.EXPECTED_WASM_HASHES);
+  const rpcUrl = config.SOROBAN_RPC_URL;
+  const fetchWasm =
+    settings.fetchWasm ??
+    (rpcUrl ? (id: string) => new rpc.Server(rpcUrl).getContractWasmByContractId(id) : undefined);
+  if (contractIds.length === 0 || !fetchWasm) return [];
+  const results = await verifyContractWasm({ contractIds, expected, fetchWasm });
+  for (const result of results) {
+    if (result.status === "match") log.info(result, "contract wasm hash verified");
+    else if (result.status === "mismatch")
+      log.error(
+        { ...result, alert: "contract_wasm_mismatch", severity: "SEV1" },
+        "CONTRACT WASM HASH MISMATCH: deployed code differs from the pinned audited build",
+      );
+    else if (result.status === "unpinned") log.warn(result, "contract wasm hash not pinned; set EXPECTED_WASM_HASHES");
+    else log.warn(result, "contract wasm hash could not be verified");
+  }
+  return results;
+}
+
 export async function startServer(config: ServerConfig): Promise<FastifyInstance> {
-  const { pool } = await import("./db/pool.js");
+  const { pool, readPool } = await import("./db/pool.js");
   const { getRedisClient } = await import("./db/redis.js");
   const redis = getRedisClient();
-  const server = buildServer({ corsOrigins: config.corsOrigins, pool, redis });
+  const server = buildServer({ corsOrigins: config.corsOrigins, pool, readPool, redis });
 
   registerGracefulShutdown(server, {
     shutdownDatabase: true,
@@ -471,6 +571,27 @@ export async function startServer(config: ServerConfig): Promise<FastifyInstance
   });
 
   await server.listen({ port: config.port, host: config.host });
+
+  // Background, so a slow RPC node never delays serving (#610). Malformed
+  // EXPECTED_WASM_HASHES is already rejected by config validation.
+  verifyDeployedWasm(server.log).catch((error) =>
+    server.log.warn({ error }, "contract wasm hash could not be verified"),
+  );
+
+  const [dbReady, redisReady] = await Promise.all([
+    withHealthTimeout(pingDb()),
+    withHealthTimeout(pingRedis()),
+  ]);
+  if (dbReady.ok && redisReady.ok) {
+    void import("./startup.js").then(({ warmCriticalCache }) =>
+      warmCriticalCache({ pool, redis, logger: server.log }),
+    );
+  } else {
+    server.log.warn(
+      { db: dbReady, redis: redisReady },
+      "Critical cache warming skipped because readiness checks failed",
+    );
+  }
 
   return server;
 }

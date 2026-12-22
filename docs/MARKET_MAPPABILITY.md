@@ -32,7 +32,7 @@ see a symbol a provider delists *after* creation. The sweep covers both:
 npm run --prefix oracle run sweep:unmappable -- --source https://api.example.com
 ```
 
-It reads candidates from `GET /api/markets/unmappable` — open, un-cancelled
+It reads candidates from `GET /api/v1/markets/unmappable` — open, un-cancelled
 markets ordered by `end_time` ascending, so the most urgent lead. Markets
 already past `end_time` and still unresolved come first of all: they are the
 ones holding stakes with no resolution path.

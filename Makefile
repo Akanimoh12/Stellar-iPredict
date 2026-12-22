@@ -63,7 +63,7 @@ SERVICE ?=
         build typecheck test test-shared test-backend test-indexer test-oracle \
         test-db test-frontend test-contracts verify \
         monitoring-up monitoring-down metrics promtool \
-        secrets-check secrets-scaffold clean
+        secrets-check secrets-scaffold release-notes clean
 
 # ─────────────────────────────────────────────────────────────────────────────
 ##@ General
@@ -84,7 +84,6 @@ help: ## List every target
 install: ## Install dependencies for the workspaces, db, and frontend
 	$(NPM) install
 	cd db && $(NPM) install
-	cd frontend && $(NPM) install
 
 env: ## Create any missing .env files from their .env.example
 	@set -e; \
@@ -170,7 +169,7 @@ dev-monitor: ## Run the read-only oracle monitor on the host
 	cd oracle && $(NPM) run dev:monitor
 
 dev-frontend: ## Run the Next.js app
-	cd frontend && $(NPM) run dev
+	$(NPM) run dev:frontend
 
 # ─────────────────────────────────────────────────────────────────────────────
 ##@ Quality
@@ -181,7 +180,7 @@ build: ## Build every workspace
 typecheck: ## Typecheck every workspace
 	$(NPM) run typecheck
 
-test: test-shared test-backend test-indexer test-oracle test-db test-cross ## Run every Node suite
+test: test-shared test-backend test-indexer test-oracle test-db test-cross test-frontend ## Run every Node suite
 
 test-shared: ## @ipredict/shared (node:test)
 	$(NPM) test --workspace=@ipredict/shared
@@ -202,7 +201,7 @@ test-cross: ## Cross-package suite — spans backend + indexer (amount precision
 	$(NPM) run test:cross
 
 test-frontend: ## Frontend suite
-	cd frontend && $(NPM) test
+	$(NPM) run test:frontend
 
 test-contracts: ## Soroban contract suite
 	cd contracts && cargo test --workspace
@@ -214,6 +213,10 @@ smoke-list: ## List the smoke suite's checks and which of them write state
 	$(NPM) run smoke:list
 
 verify: typecheck test ## Typecheck, then run every Node suite
+
+VERSION ?= Unreleased
+release-notes: ## Print a version's CHANGELOG section. VERSION=0.2.0 make release-notes
+	./scripts/release-notes.sh "$(VERSION)"
 
 # ─────────────────────────────────────────────────────────────────────────────
 ##@ Observability

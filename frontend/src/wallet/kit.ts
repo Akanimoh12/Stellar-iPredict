@@ -1,59 +1,81 @@
-import {
-  StellarWalletsKit,
-  WalletNetwork,
-  FreighterModule,
-  xBullModule,
-  AlbedoModule,
-  FREIGHTER_ID,
-  XBULL_ID,
-  ALBEDO_ID,
-} from "@creit.tech/stellar-wallets-kit";
+import type { StellarWalletsKit } from "@creit.tech/stellar-wallets-kit";
 import { NETWORK } from "@/config/network";
 import { AppErrorType } from "@/types";
-import type { WalletType } from "./types";
+import {
+  isWalletType,
+  WALLET_TYPE_STORAGE_KEY,
+  type WalletType,
+} from "./types";
 
 // ── Wallet ID mapping ─────────────────────────────────────────────────────────
-
-const WALLET_ID_MAP: Record<WalletType, string> = {
-  freighter: FREIGHTER_ID,
-  xbull: XBULL_ID,
-  albedo: ALBEDO_ID,
-};
 
 // ── Singleton instance ────────────────────────────────────────────────────────
 
 let _kit: StellarWalletsKit | null = null;
+let _kitPromise: Promise<StellarWalletsKit> | null = null;
+
+function getSavedWalletId(
+  walletKit: typeof import("@creit.tech/stellar-wallets-kit")
+): string {
+  if (typeof window === "undefined") return walletKit.FREIGHTER_ID;
+
+  try {
+    const savedType = window.localStorage.getItem(WALLET_TYPE_STORAGE_KEY);
+    if (isWalletType(savedType)) {
+      if (savedType === "xbull") return walletKit.XBULL_ID;
+      if (savedType === "albedo") return walletKit.ALBEDO_ID;
+      return walletKit.FREIGHTER_ID;
+    }
+  } catch (err) {
+    console.warn("[iPredict][wallet] unable to restore saved wallet selection", err);
+  }
+
+  return walletKit.FREIGHTER_ID;
+}
 
 /**
  * Get or create the StellarWalletsKit singleton.
  * Lazy-initialized on first call with Freighter, xBull, and Albedo modules.
  */
-export function getWalletKit(): StellarWalletsKit {
-  if (!_kit) {
-    const networkPassphrase =
-      NETWORK.passphrase === "Test SDF Network ; September 2015"
-        ? WalletNetwork.TESTNET
-        : WalletNetwork.PUBLIC;
+export async function getWalletKit(): Promise<StellarWalletsKit> {
+  if (_kit) return _kit;
+  if (!_kitPromise) {
+    _kitPromise = import("@creit.tech/stellar-wallets-kit").then((walletKit) => {
+      const networkPassphrase =
+        NETWORK.passphrase === "Test SDF Network ; September 2015"
+          ? walletKit.WalletNetwork.TESTNET
+          : walletKit.WalletNetwork.PUBLIC;
 
-    _kit = new StellarWalletsKit({
-      network: networkPassphrase,
-      selectedWalletId: FREIGHTER_ID,
-      modules: [
-        new FreighterModule(),
-        new xBullModule(),
-        new AlbedoModule(),
-      ],
+      const kit = new walletKit.StellarWalletsKit({
+        network: networkPassphrase,
+        selectedWalletId: getSavedWalletId(walletKit),
+        modules: [
+          new walletKit.FreighterModule(),
+          new walletKit.xBullModule(),
+          new walletKit.AlbedoModule(),
+        ],
+      });
+      _kit = kit;
+      return kit;
     });
   }
-  return _kit;
+  return _kitPromise;
 }
 
 /**
  * Select a wallet type in the kit.
  */
-export function selectWallet(type: WalletType): void {
-  const kit = getWalletKit();
-  const walletId = WALLET_ID_MAP[type];
+export async function selectWallet(type: WalletType): Promise<void> {
+  const [kit, walletKit] = await Promise.all([
+    getWalletKit(),
+    import("@creit.tech/stellar-wallets-kit"),
+  ]);
+  const walletId =
+    type === "freighter"
+      ? walletKit.FREIGHTER_ID
+      : type === "xbull"
+        ? walletKit.XBULL_ID
+        : walletKit.ALBEDO_ID;
   kit.setWallet(walletId);
 }
 
@@ -62,7 +84,7 @@ export function selectWallet(type: WalletType): void {
  */
 export async function connectKit(): Promise<{ publicKey: string }> {
   try {
-    const kit = getWalletKit();
+    const kit = await getWalletKit();
     const { address } = await kit.getAddress();
     return { publicKey: address };
   } catch (err) {
@@ -109,7 +131,7 @@ export async function connectKit(): Promise<{ publicKey: string }> {
  */
 export async function signWithKit(xdr: string): Promise<string> {
   try {
-    const kit = getWalletKit();
+    const kit = await getWalletKit();
     const { signedTxXdr } = await kit.signTransaction(xdr, {
       networkPassphrase: NETWORK.passphrase,
     });
@@ -117,6 +139,19 @@ export async function signWithKit(xdr: string): Promise<string> {
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed to sign transaction";
+
+    if (
+      message.toLowerCase().includes("network") &&
+      (message.toLowerCase().includes("mismatch") ||
+        message.toLowerCase().includes("passphrase") ||
+        message.toLowerCase().includes("wrong"))
+    ) {
+      throw {
+        type: AppErrorType.WALLET,
+        message: "Wallet network does not match the iPredict network",
+        details: message,
+      };
+    }
 
     if (
       message.toLowerCase().includes("rejected") ||
@@ -135,5 +170,30 @@ export async function signWithKit(xdr: string): Promise<string> {
       message: "Failed to sign transaction",
       details: message,
     };
+  }
+}
+
+/**
+ * Get current network details from kit or fallback to configured network.
+ */
+export async function getNetworkDetails(): Promise<{
+  network?: string;
+  networkPassphrase?: string;
+}> {
+  try {
+    const kit = await getWalletKit();
+    const untypedKit = kit as unknown as Record<string, unknown>;
+    if (typeof untypedKit.getNetwork === "function") {
+      const res = await (untypedKit.getNetwork as () => Promise<unknown>)();
+      if (typeof res === "string") return { network: res };
+      if (typeof res === "object" && res !== null) return res as { network?: string; networkPassphrase?: string };
+    }
+    if (typeof untypedKit.getNetworkDetails === "function") {
+      const res = await (untypedKit.getNetworkDetails as () => Promise<unknown>)();
+      if (typeof res === "object" && res !== null) return res as { network?: string; networkPassphrase?: string };
+    }
+    return { networkPassphrase: NETWORK.passphrase };
+  } catch {
+    return { networkPassphrase: NETWORK.passphrase };
   }
 }

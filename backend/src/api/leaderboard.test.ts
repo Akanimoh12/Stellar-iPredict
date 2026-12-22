@@ -101,3 +101,32 @@ describe("GET /api/leaderboard — ETag / conditional GET", () => {
     expect(responseA.headers.etag).not.toBe(responseB.headers.etag);
   });
 });
+
+describe("GET /api/leaderboard — query validation", () => {
+  it("rejects unknown query parameters and names the typo", async () => {
+    const server = await buildTestServer(createPool([createRow()]));
+
+    const response = await server.inject({
+      method: "GET",
+      url: "/api/leaderboard?sorty=points",
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Unknown query parameter: sorty",
+    });
+  });
+
+  it("continues to accept supported frontend query parameters", async () => {
+    const server = await buildTestServer(createPool([createRow()]));
+
+    const response = await server.inject({
+      method: "GET",
+      url: "/api/leaderboard?offset=0&limit=20&sort=points",
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().players).toHaveLength(1);
+  });
+});

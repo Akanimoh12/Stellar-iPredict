@@ -1,4 +1,5 @@
 import React from "react";
+import { t } from "@/i18n";
 
 interface SpinnerProps {
   size?: "sm" | "md" | "lg";
@@ -13,7 +14,7 @@ export default function Spinner({ size = "md", className = "" }: SpinnerProps) {
     <div
       className={`${sizeClasses[size]} ${borderClasses[size]} border-primary-500/30 border-t-primary-500 rounded-full animate-spin ${className}`}
       role="status"
-      aria-label="Loading"
+      aria-label={t.common.loading}
     />
   );
 }

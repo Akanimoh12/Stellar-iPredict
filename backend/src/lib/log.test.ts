@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
+import { Keypair } from "@stellar/stellar-sdk";
 import {
   REQUEST_ID_HEADER,
   MAX_REQUEST_ID_LENGTH,
@@ -23,14 +24,19 @@ afterEach(async () => {
   server = undefined;
 });
 
-function buildTestApp(options: { logger?: FastifyServerOptions["logger"] } = {}): FastifyInstance {
+function buildTestApp(options: {
+  logger?: FastifyServerOptions["logger"];
+  slowRequestThresholdMs?: number;
+} = {}): FastifyInstance {
   const app = Fastify({
     logger: options.logger ?? createLoggerOptions(),
     genReqId,
     disableRequestLogging: true,
   });
 
-  registerRequestLogging(app);
+  registerRequestLogging(app, {
+    slowRequestThresholdMs: options.slowRequestThresholdMs,
+  });
 
   app.get("/healthz", async () => ({ status: "ok" }));
   app.get("/api/markets/:id", async (request) => {
@@ -42,6 +48,10 @@ function buildTestApp(options: { logger?: FastifyServerOptions["logger"] } = {})
   });
   app.post("/submit", async (request, reply) => {
     reply.status(200).send({ received: request.body });
+  });
+  app.get("/slow", async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    return { status: "slow" };
   });
 
   return app;
@@ -180,6 +190,21 @@ describe("sanitizeUrl", () => {
       "/api?custom_param=ok&page=[redacted]",
     );
   });
+
+  it("redacts Stellar addresses from allowed query parameters", () => {
+    const address = Keypair.random().publicKey();
+    expect(sanitizeUrl(`/api/markets?q=${address}`)).toBe("/api/markets?q=[redacted]");
+  });
+
+  it("redacts URL-encoded Stellar addresses from allowed query parameters", () => {
+    const address = Keypair.random().publicKey();
+    const encodedAddress = Array.from(address, (char) =>
+      `%${char.charCodeAt(0).toString(16)}`,
+    ).join("");
+    expect(sanitizeUrl(`/api/markets?search=${encodedAddress}`)).toBe(
+      "/api/markets?search=[redacted]",
+    );
+  });
 });
 
 describe("resolveRoutePattern", () => {
@@ -228,6 +253,19 @@ describe("request correlation id over HTTP", () => {
     expect(res.headers[REQUEST_ID_HEADER]).toMatch(UUID_PATTERN);
   });
 
+  it("replaces an overly long caller-supplied id", async () => {
+    server = buildTestApp();
+
+    const res = await server.inject({
+      method: "GET",
+      url: "/healthz",
+      headers: { [REQUEST_ID_HEADER]: "x".repeat(MAX_REQUEST_ID_LENGTH + 1) },
+    });
+
+    expect(res.headers[REQUEST_ID_HEADER]).not.toBe("x".repeat(MAX_REQUEST_ID_LENGTH + 1));
+    expect(res.headers[REQUEST_ID_HEADER]).toMatch(UUID_PATTERN);
+  });
+
   it("gives concurrent requests distinct ids", async () => {
     server = buildTestApp();
 
@@ -241,6 +279,31 @@ describe("request correlation id over HTTP", () => {
 });
 
 describe("structured access logging over HTTP", () => {
+  it("echoes a caller request id and includes it in the request completion log", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const stream = {
+      write(line: string) {
+        lines.push(JSON.parse(line) as Record<string, unknown>);
+      },
+    };
+
+    server = buildTestApp({ logger: { level: "info", stream } });
+    const requestId = "acceptance-request-1176";
+
+    const res = await server.inject({
+      method: "GET",
+      url: "/healthz",
+      headers: { [REQUEST_ID_HEADER]: requestId },
+    });
+
+    expect(res.headers[REQUEST_ID_HEADER]).toBe(requestId);
+    expect(lines).toContainEqual(expect.objectContaining({
+      msg: "request completed",
+      requestId,
+      reqId: requestId,
+    }));
+  });
+
   it("emits exactly one structured log line per request with all required fields", async () => {
     const lines: Record<string, unknown>[] = [];
     const stream = {
@@ -328,6 +391,28 @@ describe("structured access logging over HTTP", () => {
 
     expect(log.url).toBe("/api/markets/99?limit=10&apiKey=[redacted]&page=3");
     expect(JSON.stringify(log)).not.toContain("super-secret-key-12345");
+  });
+
+  it("does not log Stellar addresses supplied in allowed query parameters", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const stream = {
+      write(line: string) {
+        lines.push(JSON.parse(line) as Record<string, unknown>);
+      },
+    };
+    const address = Keypair.random().publicKey();
+
+    server = buildTestApp({ logger: { level: "info", stream } });
+
+    await server.inject({
+      method: "GET",
+      url: `/api/markets/99?q=${address}`,
+      headers: { [REQUEST_ID_HEADER]: "address-query-test" },
+    });
+
+    const completed = lines.find((line) => line.requestId === "address-query-test");
+    expect(completed?.url).toBe("/api/markets/99?q=[redacted]");
+    expect(JSON.stringify(completed)).not.toContain(address);
   });
 
   it("never includes authorization headers or api keys in the access log", async () => {

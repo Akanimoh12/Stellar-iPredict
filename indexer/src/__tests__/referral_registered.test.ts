@@ -127,6 +127,12 @@ describe("referral_registered handler", () => {
       expect.stringContaining("INSERT INTO leaderboard"),
       [BOB, 5],
     );
+    // #1173: durable referee → referrer row behind the referrals endpoint.
+    expect(db.query).toHaveBeenNthCalledWith(
+      4,
+      expect.stringContaining("INSERT INTO referrals"),
+      [ALICE, BOB, 123456],
+    );
     expect(redis.del).toHaveBeenCalledWith("ipredict:v1:leaderboard:top20");
   });
 

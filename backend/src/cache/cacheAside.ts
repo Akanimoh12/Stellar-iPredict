@@ -205,6 +205,21 @@ export async function getOrSet<T>(
   );
 }
 
+/**
+ * Populate a cache key through the normal read-through cache path.
+ *
+ * This is intentionally small: startup warming should use the same
+ * single-flight and write behaviour as request-time cache misses.
+ */
+export async function warmCacheKey<T>(
+  redis: Redis,
+  key: string,
+  ttlSec: number,
+  loader: () => Promise<T>
+): Promise<T> {
+  return getOrSet(redis, key, ttlSec, loader);
+}
+
 // ---------------------------------------------------------------------------
 // Single-flight deduplication
 // ---------------------------------------------------------------------------

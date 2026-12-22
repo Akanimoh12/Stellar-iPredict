@@ -63,6 +63,10 @@ npm run dev                 # starts the API on :4000
 You need Postgres and Redis running locally (see
 [`infra/`](../infra) for a docker-compose that starts both).
 
+Worked client examples (listing markets, paging, ETags, rate limits, errors) live in
+[`../docs/API_EXAMPLES.md`](../docs/API_EXAMPLES.md). They are verified against a running instance with
+`IPREDICT_API_URL=http://127.0.0.1:4000 npm run examples:verify`.
+
 ## Endpoints
 
 See [`docs/ORACLE_AND_BACKEND.md`](../docs/ORACLE_AND_BACKEND.md#api-endpoints) for the architecture specification.
@@ -85,16 +89,24 @@ infrastructure, not part of the contract clients code against.
 | `/readyz` | `GET` | System | Readiness probe verifying DB (`pingDb`) & Redis (`pingRedis`) connectivity | No cache |
 | `/api/docs` | `GET` | System | OpenAPI 3.1 specification JSON generated via `@fastify/swagger` | Dynamic |
 | `/api/v1/profile/:address` | `GET` | Feature | User's bet history and leaderboard totals (`points`, `won_bets`, `lost_bets`) | DB query |
-| `/api/markets` | `GET` | Feature | List markets with status filter, category filter, sorting, and pagination | Redis cache (15s active / 30s default) |
-| `/api/markets/:id` | `GET` | Feature | Market details by positive integer ID | Redis cache (30s) |
-| `/api/leaderboard` | `GET` | Feature | Ranked player leaderboard sorted by points or bets with pagination | Redis cache (60s) |
-| `/api/stats` | `GET` | Feature | Global platform aggregate statistics (`totalMarkets`, `totalVolume`, `totalUsers`, `totalBets`) | Redis cache (60s) |
+| `/api/v1/profile/:address/claimable` | `GET` | Feature | Unclaimed winnings, rewards-only claims and cancelled-market refunds for an address (#1172) | Redis cache per address (60s), evicted by the indexer on claim events |
+| `/api/v1/profile/:address/referrals` | `GET` | Feature | Referral count, lifetime earnings and a page of referred addresses, matching the registry getters (#1173) | DB query (no-store) |
+| `/api/v1/markets` | `GET` | Feature | List markets with status filter, category filter, sorting, and pagination | Redis cache (15s active / 30s default) |
+| `/api/v1/markets/:id` | `GET` | Feature | Market details by positive integer ID | Redis cache (30s) |
+| `/api/v1/leaderboard` | `GET` | Feature | Ranked player leaderboard sorted by points or bets with pagination | Redis cache (60s) |
+| `/api/v1/stats` | `GET` | Feature | Global platform aggregate statistics (`totalMarkets`, `totalVolume`, `totalUsers`, `totalBets`) | Redis cache (60s) |
+| `/api/v1/categories` | `GET` | Feature | Every market category with open and total market counts (#1174) | Redis cache (300s), evicted on market create/resolve/cancel |
+
+The unversioned `/api/markets*`, `/api/leaderboard`, `/api/stats` and
+`/api/categories` paths still answer as **deprecated aliases** until
+2027-06-30: identical bodies plus `Deprecation`, `Sunset` and
+`Link: <…>; rel="successor-version"` headers (#1175, `src/api/versioning.ts`).
 
 #### Target / Planned Endpoints (Phase 2 & Oracle Workflows)
 
 | Endpoint | Method | Category | Description | Auth / Security |
 | --- | --- | --- | --- | --- |
-| `/api/markets/:id/bets` | `GET` | Feature | Paginated list of bets placed on a specific market | Public |
+| `/api/v1/markets/:id/bets` | `GET` | Feature | Paginated list of bets placed on a specific market | Public |
 | `/api/oracle/submit` | `GET` / `POST` | Oracle | Outcome submission by authorized oracle providers | Bearer Token (`oracleApiKey`) |
 
 ---
@@ -175,7 +187,7 @@ infrastructure, not part of the contract clients code against.
   ```
 
 #### 5. List Markets
-- **Route**: `GET /api/markets`
+- **Route**: `GET /api/v1/markets`
 - **Description**: Fetch prediction markets with query filtering, sorting, and pagination. Served via cache-aside Redis.
 - **Query Parameters**:
   - `filter` (enum: `active` | `resolved` | `ended` | `cancelled` | `all`, default: `all`)
@@ -212,7 +224,7 @@ infrastructure, not part of the contract clients code against.
   ```
 
 #### 6. Market Detail
-- **Route**: `GET /api/markets/:id`
+- **Route**: `GET /api/v1/markets/:id`
 - **Description**: Retrieves single market record by positive integer ID.
 - **Parameters**:
   - `id` (path, string): Positive integer market ID.
@@ -229,7 +241,7 @@ infrastructure, not part of the contract clients code against.
   ```
 
 #### 7. Leaderboard Rankings
-- **Route**: `GET /api/leaderboard`
+- **Route**: `GET /api/v1/leaderboard`
 - **Description**: Paginated list of top players ranked by points or bet count.
 - **Query Parameters**:
   - `offset` (integer $\ge 0$, default: `0`)
@@ -253,7 +265,7 @@ infrastructure, not part of the contract clients code against.
   ```
 
 #### 8. Global Platform Statistics
-- **Route**: `GET /api/stats`
+- **Route**: `GET /api/v1/stats`
 - **Description**: Aggregate platform metrics including total markets, volume, distinct users, and bets.
 - **Time Complexity**: $O(1)$ on Redis cache hit; aggregate DB query (60s TTL).
 - **Response `200 OK`**:
@@ -267,7 +279,7 @@ infrastructure, not part of the contract clients code against.
   ```
 
 #### 9. Market Bets (Target / Planned)
-- **Route**: `GET /api/markets/:id/bets`
+- **Route**: `GET /api/v1/markets/:id/bets`
 - **Description**: Paginated list of bets placed on a specific market.
 - **Query Parameters**: `page`, `limit`.
 

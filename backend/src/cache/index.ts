@@ -35,6 +35,10 @@ export {
   cacheControlPublic,
   cacheControlPrivate,
   cacheControlNoStore,
+  ROUTE_CACHE_POLICIES,
+  getRouteCacheControl,
+  registerCacheControlHook,
+  type RouteCachePolicy,
 } from "./cacheControl.js";
 
 export {
@@ -75,7 +79,7 @@ export {
   type NegativeCacheCounts,
   type NegativeCacheStatsSnapshot,
 } from "./negativeCache.js";
-export { getOrSet, withSingleFlight } from "./cacheAside.js";
+export { getOrSet, warmCacheKey, withSingleFlight } from "./cacheAside.js";
 export {
   CACHE_NAMESPACES,
   computeHitRate,

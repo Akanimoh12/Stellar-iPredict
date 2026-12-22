@@ -26,6 +26,8 @@ import {
   processEventsInChunks,
   EVENTS_PROCESSING_CHUNK_SIZE,
   sampleMemoryUsage,
+  inspectLedgerRange,
+  replayLedgerRange,
 } from "./backfill.js";
 import { RetentionExceededError } from "./rpc/getEvents.js";
 import { rpc } from "@stellar/stellar-sdk";
@@ -33,6 +35,7 @@ import { rpc } from "@stellar/stellar-sdk";
 // Mock config
 vi.mock("./config/index.js", () => {
   return {
+    initConfig: () => undefined,
     config: {
       DATABASE_URL: "postgres://localhost:5432/db",
       SOROBAN_RPC_URL: "https://soroban-testnet.stellar.org",
@@ -71,10 +74,12 @@ describe("Backfill & Poll Module", () => {
       expect(isRateLimitError({ response: { status: 429 } })).toBe(true);
     });
 
-    it("should return true for message containing 429 or rate limit", () => {
-      expect(isRateLimitError("Error: 429 Too Many Requests")).toBe(true);
-      expect(isRateLimitError("Rate limit exceeded")).toBe(true);
-      expect(isRateLimitError(new Error("rate limit reached"))).toBe(true);
+    it("should not treat a message mentioning 429 as a rate limit (issue #641)", () => {
+      // Retryability is decided by the error's type, never by its text: a peer
+      // that rewords its error must not change how the indexer reacts to it.
+      expect(isRateLimitError("Error: 429 Too Many Requests")).toBe(false);
+      expect(isRateLimitError("Rate limit exceeded")).toBe(false);
+      expect(isRateLimitError(new Error("rate limit reached"))).toBe(false);
     });
 
     it("should return false for other errors", () => {
@@ -610,6 +615,63 @@ describe("Backfill & Poll Module", () => {
           startLedger: 100,
         }),
       ).rejects.toThrow("reindex aborted");
+    });
+  });
+
+  describe("inspectLedgerRange and replayLedgerRange (Issue #1020)", () => {
+    it("validates fromLedger <= toLedger", async () => {
+      await expect(inspectLedgerRange({ fromLedger: 200, toLedger: 100 })).rejects.toThrow(
+        /Invalid ledger range/,
+      );
+      await expect(replayLedgerRange({ fromLedger: 200, toLedger: 100 })).rejects.toThrow(
+        /Invalid ledger range/,
+      );
+    });
+
+    it("inspectLedgerRange fetches RPC events and compares with DB rows", async () => {
+      const mockGetEvents = vi.fn().mockResolvedValue({
+        events: [{ ledger: 105, txHash: "tx1", contractId: "CC123" }],
+        latestLedger: 110,
+      });
+      vi.mocked(rpc.Server).mockReturnValue({ getEvents: mockGetEvents } as any);
+
+      const mockDb = {
+        query: vi.fn().mockResolvedValue({
+          rows: [{ ledger_seq: 105, tx_hash: "tx1" }],
+        }),
+      };
+
+      const result = await inspectLedgerRange(
+        { fromLedger: 100, toLedger: 110 },
+        mockDb as any,
+      );
+
+      expect(result.fromLedger).toBe(100);
+      expect(result.toLedger).toBe(110);
+      expect(result.onChainEventCount).toBe(1);
+      expect(result.dbEventCount).toBe(1);
+      expect(result.events[0].txHash).toBe("tx1");
+    });
+
+    it("replayLedgerRange processes events without advancing checkpoint", async () => {
+      const mockGetEvents = vi.fn().mockResolvedValue({
+        events: [],
+        latestLedger: 105,
+      });
+      vi.mocked(rpc.Server).mockReturnValue({ getEvents: mockGetEvents } as any);
+
+      const mockDb = {
+        query: vi.fn().mockResolvedValue({ rows: [] }),
+      };
+
+      const result = await replayLedgerRange(
+        { fromLedger: 100, toLedger: 105 },
+        mockDb as any,
+      );
+
+      expect(result.fromLedger).toBe(100);
+      expect(result.toLedger).toBe(105);
+      expect(result.totalEventsProcessed).toBe(0);
     });
   });
 });

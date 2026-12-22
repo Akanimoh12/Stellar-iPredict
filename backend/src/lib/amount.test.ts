@@ -92,6 +92,24 @@ describe("amount conversion", () => {
       );
     });
 
+    it("rejects numeric XLM values whose stroop result exceeds Number.MAX_SAFE_INTEGER", () => {
+      expect(xlmToStroops(900_719_925.474099)).toBe(
+        BigInt(Number.MAX_SAFE_INTEGER) - 1n
+      );
+      expect(() => xlmToStroops(900_719_925.4740992)).toThrow(
+        "xlm must be provided as a string or bigint when the stroop amount exceeds Number.MAX_SAFE_INTEGER"
+      );
+    });
+
+    it("converts those same large values exactly when supplied as strings", () => {
+      expect(xlmToStroops("900719925.4740992")).toBe(
+        BigInt(Number.MAX_SAFE_INTEGER) + 1n
+      );
+      expect(stroopsToXlm(xlmToStroops("900719925.4740992"))).toBe(
+        "900719925.4740992"
+      );
+    });
+
     it("adds XLM amounts exactly without floating point drift via addXlmAmounts", () => {
       const a = "9007199254740992.5000000";
       const b = "1000000000000000.5000000";
@@ -123,7 +141,7 @@ describe("amount conversion", () => {
 
     it("is an identity transform, so a boundary value survives it unchanged", () => {
       // Cross-boundary coverage for this parser lives in
-      // test/amount-precision.test.ts; these cases pin the contract it relies
+      // src/lib/amount-precision.test.ts; these cases pin the contract it relies
       // on — the parser never converts, formats, or rounds.
       const setTypeParserMock = vi.fn();
       configurePgNumericParser({ setTypeParser: setTypeParserMock, builtins: { NUMERIC: 1700 } });
@@ -146,7 +164,7 @@ describe("amount conversion", () => {
    * P0 — cross-boundary coverage.
    *
    * The full contract → indexer → database → API path is exercised in
-   * `backend/test/amount-precision.test.ts`, which is the only test able to
+   * `backend/src/lib/amount-precision.test.ts`, which is the only test able to
    * reach both packages. What is pinned here is the invariant that whole
    * stack rests on: a value too large for a JS number stays exact through
    * every conversion, and the one documented lossy escape hatch refuses to
@@ -199,4 +217,3 @@ describe("amount conversion", () => {
     });
   });
 });
-

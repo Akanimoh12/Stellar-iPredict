@@ -7,12 +7,14 @@ import { usePathname } from "next/navigation";
 import { FiMenu } from "react-icons/fi";
 import WalletConnect from "@/components/wallet/WalletConnect";
 import MobileMenu from "./MobileMenu";
+import ThemeToggle from "@/components/ui/ThemeToggle";
+import { t } from "@/i18n";
 
 const NAV_LINKS = [
-  { href: "/", label: "Home" },
-  { href: "/markets", label: "Markets" },
-  { href: "/leaderboard", label: "Leaderboard" },
-  { href: "/profile", label: "Profile" },
+  { href: "/", label: t.nav.home },
+  { href: "/markets", label: t.nav.markets },
+  { href: "/leaderboard", label: t.nav.leaderboard },
+  { href: "/profile", label: t.nav.profile },
 ];
 
 export default function Navbar() {
@@ -43,7 +45,7 @@ export default function Navbar() {
           <Link
             href="/"
             className="flex items-center select-none transition-transform duration-200 hover:scale-105"
-            aria-label="iPredict home"
+            aria-label={t.nav.logoLabel}
           >
             <Image
               src="/logo.png"
@@ -77,6 +79,7 @@ export default function Navbar() {
 
           {/* Right side */}
           <div className="flex items-center gap-3">
+            <ThemeToggle />
             <div className="hidden md:block">
               <WalletConnect />
             </div>
@@ -85,7 +88,7 @@ export default function Navbar() {
             <button
               onClick={() => setMobileOpen(true)}
               className="md:hidden p-2 rounded-lg text-slate-400 hover:text-white hover:bg-surface-hover transition-colors"
-              aria-label="Open menu"
+              aria-label={t.nav.openMenu}
             >
               <FiMenu className="w-5 h-5" />
             </button>

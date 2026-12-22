@@ -1,6 +1,8 @@
 import { Pool, types } from "pg";
-import type { FilterableMarketCategory } from "@ipredict/shared";
+import { MARKET_CATEGORIES, type FilterableMarketCategory } from "@ipredict/shared";
 import type { MarketRow } from "./types.js";
+import * as poolModule from "./pool.js";
+import { decodeCursor, encodeCursor } from "../lib/pagination.js";
 
 // Ensure the pg driver returns NUMERIC as a string rather than parsing it as a lossy JS number
 types.setTypeParser(types.builtins.NUMERIC, (val: string) => val);
@@ -15,6 +17,8 @@ export type GetMarketsInput = {
   sort?: MarketSort;
   page?: number;
   limit?: number;
+  cursor?: string;
+  keyset?: boolean;
 };
 
 // Re-export for backwards compatibility
@@ -25,21 +29,38 @@ export type GetMarketsResult = {
   total: number;
   page: number;
   limit: number;
+  nextCursor?: string;
 };
 
 export type Queryable = {
   query<T>(text: string, values?: unknown[]): Promise<{ rows: T[] }>;
 };
 
-let pool: Pool | undefined;
+let fallbackPool: Pool | undefined;
 
+/**
+ * Default executor for market reads.
+ *
+ * Market listings/details are tolerant of slight staleness, so they use the
+ * read pool: the replica when one is configured and healthy, otherwise the
+ * primary (unchanged behaviour for existing deployments). The namespace
+ * access keeps this module loadable by tests that mock `db/pool.js` with only
+ * the primary pool.
+ */
 function getDefaultDb(): Queryable {
+  const readPool = (poolModule as { readPool?: Queryable }).readPool;
+  if (readPool) {
+    return readPool;
+  }
+
+  // Fallback for partial mocks and for callers that use this module without
+  // the shared pool. Production always takes the branch above.
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
     throw new Error("DATABASE_URL is required");
   }
-  pool ??= new Pool({ connectionString });
-  return pool;
+  fallbackPool ??= new Pool({ connectionString });
+  return fallbackPool;
 }
 
 const MARKET_COLUMNS = `
@@ -70,18 +91,20 @@ const MARKET_COLUMNS = `
  * immutable, which makes every sort a total order.
  */
 const ORDER_BY: Record<MarketSort, string> = {
-  newest: "created_at DESC, id ASC",
-  volume: "(total_yes + total_no) DESC, created_at DESC, id ASC",
+  newest: "created_at DESC, id DESC",
+  volume: "(total_yes + total_no) DESC, created_at DESC, id DESC",
   ending_soon: "end_time ASC, id ASC",
-  bettors: "bet_count DESC, created_at DESC, id ASC",
+  bettors: "bet_count DESC, created_at DESC, id DESC",
 };
 
-const ACTIVE_CLAUSE = "resolved = false AND cancelled = false AND end_time > EXTRACT(EPOCH FROM NOW())::BIGINT";
+const ACTIVE_CLAUSE =
+  "resolved = false AND cancelled = false AND end_time > EXTRACT(EPOCH FROM NOW())::BIGINT";
 
 const FILTER_CLAUSES: Record<MarketFilter, string> = {
   active: ACTIVE_CLAUSE,
   resolved: "resolved = true",
-  ended: "resolved = false AND cancelled = false AND end_time <= EXTRACT(EPOCH FROM NOW())::BIGINT",
+  ended:
+    "resolved = false AND cancelled = false AND end_time <= EXTRACT(EPOCH FROM NOW())::BIGINT",
   cancelled: "cancelled = true",
   all: "",
 };
@@ -152,6 +175,8 @@ export async function getMarkets(
     sort = "newest",
     page = 1,
     limit = 20,
+    cursor,
+    keyset = false,
   }: GetMarketsInput,
   db: Queryable = getDefaultDb(),
 ): Promise<GetMarketsResult> {
@@ -165,6 +190,44 @@ export async function getMarkets(
   const { whereSql, values: baseValues } = buildMarketsWhere({ filter, category, sort });
   const orderBy = buildMarketsOrderBy(sort);
   const offset = (page - 1) * limit;
+  const useKeyset = keyset || Boolean(cursor);
+
+  let cursorSql = "";
+  let cursorValues: unknown[] = [];
+  if (cursor) {
+    const payload = decodeCursor(cursor);
+    if (payload.sort !== sort || !Array.isArray(payload.values)) {
+      throw new Error("Cursor does not match the requested market sort.");
+    }
+    cursorValues = payload.values as unknown[];
+    const expectedLength = sort === "newest" || sort === "ending_soon" ? 2 : 3;
+    if (cursorValues.length !== expectedLength) {
+      throw new Error("Invalid market pagination cursor.");
+    }
+    const first = baseValues.length + 1;
+    if (sort === "newest") {
+      cursorSql = ` AND (created_at < $${first} OR (created_at = $${first} AND id < $${first + 1}))`;
+    } else if (sort === "ending_soon") {
+      cursorSql = ` AND (end_time > $${first} OR (end_time = $${first} AND id > $${first + 1}))`;
+    } else if (sort === "volume") {
+      cursorSql = ` AND ((total_yes + total_no) < $${first} OR ((total_yes + total_no) = $${first} AND (created_at < $${first + 1} OR (created_at = $${first + 1} AND id < $${first + 2}))))`;
+    } else {
+      cursorSql = ` AND (bet_count < $${first} OR (bet_count = $${first} AND (created_at < $${first + 1} OR (created_at = $${first + 1} AND id < $${first + 2}))))`;
+    }
+  }
+
+  const sourceWhere = cursor
+    ? (whereSql ? `${whereSql}${cursorSql}` : `WHERE ${cursorSql.slice(5)}`)
+    : whereSql;
+  const rowsValues = useKeyset
+    ? cursor
+      ? [...baseValues, ...cursorValues, limit]
+      : [...baseValues, limit]
+    : [...baseValues, limit, offset];
+  const limitPlaceholder = useKeyset
+    ? baseValues.length + cursorValues.length + 1
+    : baseValues.length + 1;
+  const offsetPlaceholder = baseValues.length + 2;
 
   // Fetch the page and its total row count (over the same filtered set) in a
   // single round trip using `COUNT(*) OVER ()`, rather than issuing a second
@@ -183,26 +246,38 @@ export async function getMarkets(
       ${MARKET_COLUMNS},
       COUNT(*) OVER ()::INT AS total_count
     FROM markets
-    ${whereSql}
+    ${sourceWhere}
     ORDER BY ${orderBy}
-    LIMIT $${baseValues.length + 1}
-    OFFSET $${baseValues.length + 2}
+    LIMIT $${limitPlaceholder}
+    ${useKeyset ? "" : `OFFSET $${offsetPlaceholder}`}
   `;
-
-  const rowsValues = [...baseValues, limit, offset];
 
   const { rows } = await db.query<MarketRow & { total_count: number }>(
     rowsQuery,
     rowsValues,
   );
 
-  const total = rows.length > 0 ? Number(rows[0].total_count) : await countWhenEmptyPage(whereSql, baseValues, db);
+  const total = cursor
+    ? await countWhenEmptyPage(whereSql, baseValues, db)
+    : rows.length > 0
+      ? Number(rows[0].total_count)
+      : await countWhenEmptyPage(whereSql, baseValues, db);
+
+  let nextCursor: string | undefined;
+  if (useKeyset && rows.length === limit) {
+    const last = rows[rows.length - 1];
+    if (sort === "newest") nextCursor = encodeCursor({ sort, values: [last.created_at, last.id] });
+    if (sort === "ending_soon") nextCursor = encodeCursor({ sort, values: [last.end_time, last.id] });
+    if (sort === "volume") nextCursor = encodeCursor({ sort, values: [Number(last.total_yes) + Number(last.total_no), last.created_at, last.id] });
+    if (sort === "bettors") nextCursor = encodeCursor({ sort, values: [last.bet_count, last.created_at, last.id] });
+  }
 
   return {
     rows: rows.map(({ total_count: _total_count, ...row }) => row as MarketRow),
     total,
     page,
     limit,
+    ...(nextCursor ? { nextCursor } : {}),
   };
 }
 
@@ -386,4 +461,123 @@ export async function getUnmappableCandidates(
     includePastExpiry,
     checkedAt: new Date(nowSeconds * 1000).toISOString(),
   };
+}
+
+// ── Full-text search over market questions (issue #1169) ─────────────────────
+//
+// Users can filter markets by category and status but not by keyword, so
+// finding one question out of thousands means scrolling. Search runs against
+// the generated `search_vector` column (migration 0032) through a GIN index,
+// ranked with `ts_rank` so the closest textual match leads the page.
+
+/** Maximum accepted length, in characters, of a search query. */
+export const MARKET_SEARCH_MAX_QUERY_LENGTH = 100;
+
+/** Hard cap on results per search, matched to MAX_PAGINATION_LIMIT. */
+export const MARKET_SEARCH_MAX_LIMIT = 100;
+
+export type MarketSearchInput = {
+  query: string;
+  page?: number;
+  limit?: number;
+};
+
+export type MarketSearchResult = GetMarketsResult;
+
+/**
+ * Normalises raw user input into a bounded, single-line query string:
+ * trimmed, whitespace-collapsed, and capped at
+ * {@link MARKET_SEARCH_MAX_QUERY_LENGTH} characters. Returns `null` when
+ * nothing searchable remains.
+ */
+export function normaliseSearchQuery(raw: string): string | null {
+  const collapsed = raw.replace(/\s+/g, " ").trim();
+  if (!collapsed) return null;
+  return collapsed.slice(0, MARKET_SEARCH_MAX_QUERY_LENGTH);
+}
+
+export async function searchMarkets(
+  { query, page = 1, limit = 20 }: MarketSearchInput,
+  db: Queryable = getDefaultDb(),
+): Promise<MarketSearchResult> {
+  const normalised = normaliseSearchQuery(query) ?? "";
+  if (!Number.isInteger(page) || page < 1) {
+    throw new Error("page must be a positive integer");
+  }
+  if (!Number.isInteger(limit) || limit < 1) {
+    throw new Error("limit must be a positive integer");
+  }
+
+  // `plainto_tsquery` builds a safe tsquery from plain text — operators in
+  // the input are treated as literals, never as tsquery syntax — so the
+  // sanitised query goes straight into the parameterised call.
+  const { rows } = await db.query<MarketRow & { total_count: number }>(
+    `SELECT
+       ${MARKET_COLUMNS},
+       COUNT(*) OVER ()::INT AS total_count
+     FROM markets
+     WHERE search_vector @@ plainto_tsquery('english', $1)
+     ORDER BY ts_rank(search_vector, plainto_tsquery('english', $1)) DESC,
+              created_at DESC,
+              id DESC
+     LIMIT $2 OFFSET $3`,
+    [normalised, Math.min(limit, MARKET_SEARCH_MAX_LIMIT), (page - 1) * limit],
+  );
+
+  const total = rows.length > 0 ? Number(rows[0].total_count) : 0;
+  return {
+    rows: rows.map(({ total_count: _total_count, ...row }) => row as MarketRow),
+    total,
+    page,
+    limit,
+  };
+}
+
+// ── Categories (#1174) ──────────────────────────────────────────────────────
+
+export interface CategoryCount {
+  /** Category name exactly as stored on-chain and in `markets.category`. */
+  name: string;
+  /** Markets still taking bets: not resolved, not cancelled, not past end time. */
+  openMarkets: number;
+  /** Every indexed market in the category, whatever its state. */
+  totalMarkets: number;
+}
+
+/**
+ * Every market category with its open and total market counts.
+ *
+ * The list starts from the contract's category enum (`MARKET_CATEGORIES`, the
+ * registry's defaults) so a category with no markets yet is still listed, then
+ * appends any other category the indexer has stored on a market. Counts come
+ * from one grouped scan over `markets`, served by `idx_markets_category`.
+ */
+export async function getCategoryCounts(
+  db: Queryable = getDefaultDb(),
+): Promise<CategoryCount[]> {
+  const { rows } = await db.query<{ name: string; open_markets: number; total_markets: number }>(
+    `SELECT category AS name,
+            COUNT(*) FILTER (WHERE ${ACTIVE_CLAUSE})::INT AS open_markets,
+            COUNT(*)::INT AS total_markets
+       FROM markets
+      GROUP BY category`,
+  );
+
+  const counted = new Map(
+    rows.map((row) => [
+      row.name.trim(),
+      { openMarkets: Number(row.open_markets), totalMarkets: Number(row.total_markets) },
+    ]),
+  );
+
+  const canonical: string[] = [...MARKET_CATEGORIES];
+  const discovered = [...counted.keys()]
+    .filter((name) => name.length > 0 && !canonical.includes(name))
+    .sort((a, b) => a.localeCompare(b));
+
+  return [...canonical, ...discovered].map((name) => ({
+    name,
+    openMarkets: counted.get(name)?.openMarkets ?? 0,
+    totalMarkets: counted.get(name)?.totalMarkets ?? 0,
+  }));
 }

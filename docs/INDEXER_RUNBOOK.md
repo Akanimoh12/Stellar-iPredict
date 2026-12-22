@@ -32,7 +32,7 @@ indexer/
     event-router.ts     routes a decoded event to its handler
     handlers/           one handler per recognised event type
     rpc/getEvents.ts    getEvents client, cursor pagination, gap detection
-    rpc/retry.ts        RPC retry with exponential backoff + jitter
+    rpc/retry.ts        RPC retry budget (shared retry utility, issue #641)
     config/index.ts     env loading + validation (Zod)
     metrics.ts          in-process counters/gauge
     db.ts               query/close interfaces
@@ -216,6 +216,11 @@ attempt is exhausted, the error propagates; the polling loop logs
 The indexer does **not** crash — it keeps looping and resumes automatically
 when the node returns.
 
+The retry *mechanism* is shared with the oracle (`@ipredict/shared`, issue
+#641): one backoff curve, one jitter policy and one rule that decides
+retryability from the failure's type, never from the text of its message.
+`rpc/retry.ts` only states the indexer's budget.
+
 **Manual intervention:** usually none. If a `LedgerGapError` is raised (the RPC
 reports `startLedger` older than its oldest retained ledger), that is a
 permanent, non-retried failure — see [Cursor reset](#cursor-reset).
@@ -339,6 +344,24 @@ The indexer exposes in-process metrics in `src/metrics.ts`:
 These are dependency-free in-process values; wire them into whatever sink the
 deployment uses (Prometheus text format, JSON log, etc.). See the metric
 catalogue in [`docs/ORACLE_AND_BACKEND.md`](ORACLE_AND_BACKEND.md#monitoring).
+
+### Backpressure and circuit breaker
+
+When Postgres cannot keep pace, `AdaptivePollController` lengthens the poll
+interval and shrinks `EVENTS_PER_PAGE`. It never advances the cursor past
+unprocessed events, so no event is lost; it walks both values back to baseline
+after several fast iterations. Watch `indexer_backpressure_sustained`,
+`indexer_effective_poll_interval_ms` and `indexer_effective_events_per_page` on
+`GET /metrics`.
+
+`SorobanRpcCircuitBreakerOpen` means the shared breaker has opened after three
+consecutive exhausted RPC retry budgets. Calls now fail fast; the breaker
+admits one probe every `RPC_CIRCUIT_RESET_TIMEOUT_MS` and closes automatically
+on success. Verify the RPC endpoint before raising thresholds.
+
+Heap growth is alerted on trend, not absolute size. See
+[`MEMORY_LEAK_PREVENTION.md`](MEMORY_LEAK_PREVENTION.md) for the snapshot
+endpoint (`POST /debug/heap-snapshot`) and the list of structures to inspect.
 
 ### Uptime checks
 

@@ -5,6 +5,8 @@ import { useMarkets } from "@/hooks/useMarkets";
 import { useLeaderboard } from "@/hooks/useLeaderboard";
 import { useToken } from "@/hooks/useToken";
 import Skeleton from "@/components/ui/Skeleton";
+import { stroopsToXlm } from "@/utils/stroops";
+import { formatNumber } from "@/utils/helpers";
 
 export default function LiveStats() {
   const { data: markets, loading: ml } = useMarkets();
@@ -22,7 +24,7 @@ export default function LiveStats() {
   );
   const totalPredictors = players.length;
   // totalSupply is in raw token units (7 decimals) — convert to human-readable
-  const totalMinted = (tokenData?.info?.totalSupply ?? 0) / 1e7;
+  const totalMinted = stroopsToXlm(tokenData?.info?.totalSupply ?? 0);
 
   // After first successful data, never show skeleton again
   const hasData = totalMarkets > 0 || totalPredictors > 0 || totalMinted > 0;
@@ -42,9 +44,9 @@ export default function LiveStats() {
 
   const stats = [
     { label: "Total Markets", value: totalMarkets.toString() },
-    { label: "Total Volume", value: `${totalVolume.toFixed(2)} XLM` },
+    { label: "Total Volume", value: `${formatNumber(totalVolume, 2)} XLM` },
     { label: "Total Predictors", value: totalPredictors.toString() },
-    { label: "IPREDICT Minted", value: `${totalMinted.toLocaleString(undefined, { maximumFractionDigits: 0 })} IPRED` },
+    { label: "IPREDICT Minted", value: `${formatNumber(totalMinted, 0, 0)} IPRED` },
   ];
 
   return (

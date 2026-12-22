@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import { FiX } from "react-icons/fi";
 import { useWallet } from "@/hooks/useWallet";
 import type { WalletType } from "@/wallet/types";
+import { t } from "@/i18n";
 
 interface WalletOption {
   id: WalletType;
@@ -17,19 +18,19 @@ const WALLETS: WalletOption[] = [
   {
     id: "freighter",
     name: "Freighter",
-    description: "Stellar browser extension",
+    description: t.wallet.descriptions.freighter,
     icon: "F",
   },
   {
     id: "xbull",
     name: "xBull",
-    description: "Advanced Stellar wallet",
+    description: t.wallet.descriptions.xbull,
     icon: "X",
   },
   {
     id: "albedo",
     name: "Albedo",
-    description: "Web-based Stellar wallet",
+    description: t.wallet.descriptions.albedo,
     icon: "A",
   },
 ];
@@ -38,6 +39,11 @@ const ICON_COLORS: Record<WalletType, string> = {
   freighter: "from-blue-500 to-blue-700",
   xbull: "from-orange-500 to-red-600",
   albedo: "from-cyan-400 to-teal-600",
+};
+
+const INSTALL_URLS: Partial<Record<WalletType, string>> = {
+  freighter: "https://www.freighter.app/",
+  xbull: "https://xbull.app/",
 };
 
 interface WalletModalProps {
@@ -49,7 +55,10 @@ export default function WalletModal({ isOpen, onClose }: WalletModalProps) {
   const { connect, connecting } = useWallet();
   const [connectingId, setConnectingId] = useState<WalletType | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [missingWallet, setMissingWallet] = useState<WalletOption | null>(null);
   const [mounted, setMounted] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const previouslyFocused = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -76,17 +85,50 @@ export default function WalletModal({ isOpen, onClose }: WalletModalProps) {
     return () => document.removeEventListener("keydown", onKey);
   }, [isOpen, onClose]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    previouslyFocused.current = document.activeElement as HTMLElement;
+    const dialog = dialogRef.current;
+    const focusable = () => dialog?.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), a[href], input, [tabindex]:not([tabindex="-1"])',
+    ) ?? [];
+    focusable()[0]?.focus();
+    const trap = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const items = focusable();
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener("keydown", trap);
+    return () => {
+      document.removeEventListener("keydown", trap);
+      previouslyFocused.current?.focus();
+    };
+  }, [isOpen]);
+
   const handleConnect = useCallback(
     async (wallet: WalletOption) => {
       setConnectingId(wallet.id);
       setError(null);
+      setMissingWallet(null);
       try {
         await connect(wallet.id);
         onClose();
       } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to connect wallet"
-        );
+        const message =
+          err instanceof Error
+            ? err.message
+            : typeof err === "object" && err !== null && "message" in err && typeof err.message === "string"
+              ? err.message
+              : t.wallet.connectFailed;
+        setError(message);
+        if (message.toLowerCase().includes("not installed")) setMissingWallet(wallet);
       } finally {
         setConnectingId(null);
       }
@@ -99,6 +141,7 @@ export default function WalletModal({ isOpen, onClose }: WalletModalProps) {
     if (!isOpen) {
       setError(null);
       setConnectingId(null);
+      setMissingWallet(null);
     }
   }, [isOpen]);
 
@@ -112,6 +155,10 @@ export default function WalletModal({ isOpen, onClose }: WalletModalProps) {
     >
       {/* Backdrop */}
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="wallet-modal-title"
         className="absolute inset-0 bg-black/70 backdrop-blur-sm"
         onClick={onClose}
         aria-hidden="true"
@@ -126,26 +173,36 @@ export default function WalletModal({ isOpen, onClose }: WalletModalProps) {
       >
         {/* Header */}
         <div className="flex items-center justify-between px-6 pt-6 pb-2">
-          <h3 className="font-heading font-semibold text-lg text-slate-100">
-            Connect Wallet
+          <h3 id="wallet-modal-title" className="font-heading font-semibold text-lg text-slate-100">
+            {t.wallet.connect}
           </h3>
           <button
             onClick={onClose}
             className="p-2 rounded-lg text-slate-500 hover:text-white hover:bg-surface-hover transition-colors"
-            aria-label="Close"
+            aria-label={t.common.close}
           >
             <FiX className="w-5 h-5" />
           </button>
         </div>
 
         <p className="px-6 text-sm text-slate-500 mb-4">
-          Choose a wallet to connect to iPredict.
+          {t.wallet.choose}
         </p>
 
         {/* Error banner */}
         {error && (
           <div className="mx-6 mb-3 px-4 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-sm text-red-400">
             {error}
+            {missingWallet && INSTALL_URLS[missingWallet.id] && (
+              <a
+                className="mt-1 block font-medium underline hover:text-red-300"
+                href={INSTALL_URLS[missingWallet.id]}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {t.wallet.install(missingWallet.name)}
+              </a>
+            )}
           </div>
         )}
 

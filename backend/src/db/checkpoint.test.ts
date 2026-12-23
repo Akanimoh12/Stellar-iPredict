@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { getCheckpoint, saveCheckpoint } from "./checkpoint.js";
+import { evaluateIndexerLag, getCheckpoint, saveCheckpoint } from "./checkpoint.js";
 import { query } from "./pool.js";
 
 vi.mock("./pool.js", () => ({
@@ -19,7 +19,8 @@ describe("getCheckpoint", () => {
 
     const result = await getCheckpoint();
 
-    expect(result).toEqual({ lastLedgerSeq: 12345 });
+    expect(result.lastLedgerSeq).toBe(12345);
+    expect(result.updatedAt).toBeInstanceOf(Date);
     expect(query).toHaveBeenCalledWith(
       "SELECT id, last_ledger_seq, updated_at FROM checkpoints WHERE id = $1",
       [0],
@@ -31,7 +32,7 @@ describe("getCheckpoint", () => {
 
     const result = await getCheckpoint();
 
-    expect(result).toEqual({ lastLedgerSeq: null });
+    expect(result).toEqual({ lastLedgerSeq: null, updatedAt: null });
   });
 });
 
@@ -50,5 +51,21 @@ describe("saveCheckpoint", () => {
     expect(text).toContain("INSERT INTO checkpoints");
     expect(text).toContain("ON CONFLICT (id) DO UPDATE");
     expect(params).toEqual([0, 54321]);
+  });
+});
+
+describe("evaluateIndexerLag", () => {
+  it("reports a stale checkpoint as degraded", () => {
+    expect(evaluateIndexerLag(900, 1100, 100)).toEqual({
+      checkpointLedger: 900,
+      latestRpcLedger: 1100,
+      lagLedgers: 200,
+      degraded: true,
+    });
+  });
+
+  it("uses the configurable threshold", () => {
+    expect(evaluateIndexerLag(990, 1100, 110).degraded).toBe(false);
+    expect(evaluateIndexerLag(990, 1100, 109).degraded).toBe(true);
   });
 });

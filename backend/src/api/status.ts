@@ -28,6 +28,8 @@ import { getOrSet } from "../cache/cacheAside.js";
 import { CACHE_TTLS, statusKey } from "../cache/cacheKeys.js";
 import { pingDb } from "../db/health.js";
 import { pingRedis } from "../db/redis.js";
+import { config } from "../config/index.js";
+import { evaluateIndexerLag, getCheckpointFromPool, getLatestRpcLedger } from "../db/checkpoint.js";
 
 /** Seconds without a new indexed event before the indexer is considered behind. */
 export const INDEXER_STALE_AFTER_SECONDS = 300;
@@ -61,6 +63,9 @@ export interface IndexerStatus {
   lastEventAt: string | null;
   /** Seconds since that event, or `null` if none. */
   lagSeconds: number | null;
+  checkpointLedger?: number | null;
+  latestRpcLedger?: number | null;
+  ledgerLag?: number | null;
 }
 
 export interface ResolvedMarketSummary {
@@ -137,10 +142,34 @@ async function readIndexerStatus(pool: Pool, now: number): Promise<IndexerStatus
     row?.last_ledger != null ? Number(row.last_ledger) : null;
   const lastEventAt = toIso(row?.last_event_at ?? null);
 
+  let ledgerStatus: Pick<IndexerStatus, "checkpointLedger" | "latestRpcLedger" | "ledgerLag"> | undefined;
+  let ledgerDegraded = false;
+  if (config.SOROBAN_RPC_URL) {
+    try {
+      const [checkpoint, latestRpcLedger] = await Promise.all([
+        getCheckpointFromPool(pool),
+        getLatestRpcLedger(config.SOROBAN_RPC_URL),
+      ]);
+      const lag = evaluateIndexerLag(
+        checkpoint.lastLedgerSeq,
+        latestRpcLedger,
+        config.INDEXER_LAG_THRESHOLD_LEDGERS,
+      );
+      ledgerStatus = {
+        checkpointLedger: lag.checkpointLedger,
+        latestRpcLedger: lag.latestRpcLedger,
+        ledgerLag: lag.lagLedgers,
+      };
+      ledgerDegraded = lag.degraded;
+    } catch {
+      ledgerDegraded = true;
+    }
+  }
+
   if (lastEventAt === null) {
     // Nothing indexed yet. Report it plainly instead of inventing a lag: a
     // fresh deployment is not the same failure as an indexer that has stalled.
-    return { ok: false, lastIndexedLedger, lastEventAt: null, lagSeconds: null };
+    return { ok: false, lastIndexedLedger, lastEventAt: null, lagSeconds: null, ...ledgerStatus };
   }
 
   const lagSeconds = Math.max(
@@ -149,10 +178,11 @@ async function readIndexerStatus(pool: Pool, now: number): Promise<IndexerStatus
   );
 
   return {
-    ok: lagSeconds <= INDEXER_STALE_AFTER_SECONDS,
+    ok: lagSeconds <= INDEXER_STALE_AFTER_SECONDS && !ledgerDegraded,
     lastIndexedLedger,
     lastEventAt,
     lagSeconds,
+    ...ledgerStatus,
   };
 }
 
@@ -280,6 +310,9 @@ export function registerStatusRoutes(
                     lastIndexedLedger: { type: ["number", "null"] },
                     lastEventAt: { type: ["string", "null"] },
                     lagSeconds: { type: ["number", "null"] },
+                    checkpointLedger: { type: ["number", "null"] },
+                    latestRpcLedger: { type: ["number", "null"] },
+                    ledgerLag: { type: ["number", "null"] },
                   },
                   required: ["ok", "lastIndexedLedger", "lastEventAt", "lagSeconds"],
                 },

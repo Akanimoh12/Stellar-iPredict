@@ -376,6 +376,33 @@ describe("GET /healthz", () => {
   });
 });
 
+describe("indexed data freshness headers", () => {
+  it("adds ledger and timestamp headers and caches checkpoint reads", async () => {
+    const updatedAt = new Date("2026-01-02T03:04:05.000Z");
+    let checkpointQueries = 0;
+    const pool = createFakePool(async (text) => {
+      if (text.includes("FROM checkpoints")) {
+        checkpointQueries += 1;
+        return {
+          rows: [{ id: 0, last_ledger_seq: 5150, updated_at: updatedAt }],
+        };
+      }
+      return { rows: [] };
+    });
+    const app = buildServer({ corsOrigins: [], pool });
+
+    const first = await app.inject({ method: "GET", url: "/api/markets" });
+    const second = await app.inject({ method: "GET", url: "/api/leaderboard" });
+
+    expect(first.headers["x-indexed-ledger"]).toBe("5150");
+    expect(first.headers["x-indexed-ledger-timestamp"]).toBe(updatedAt.toISOString());
+    expect(second.headers["x-indexed-ledger"]).toBe("5150");
+    expect(checkpointQueries).toBe(1);
+
+    await app.close();
+  });
+});
+
 describe("request body size limits", () => {
   it("rejects requests exceeding body limit with 413 in standard error envelope", async () => {
     const app = buildServer({

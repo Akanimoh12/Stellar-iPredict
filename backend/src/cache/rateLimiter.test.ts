@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
+import type { Pool } from "pg";
 
 // The rate limiter reads API_KEYS from the config singleton at import time.
 // Mock the config module before rateLimiter.ts is imported so that the
@@ -17,6 +18,7 @@ import {
   registerRateLimiter,
   RATE_LIMITS,
   RATE_LIMITS_AUTHENTICATED,
+  RATE_LIMITS_PUBLIC_API,
   type RateLimitConfig,
 } from "../cache/rateLimiter.js";
 import { RedisSlidingWindowStore } from "../cache/rateLimiterRedis.js";
@@ -349,6 +351,58 @@ describe("resolveRateLimit with authenticated tiers", () => {
       RATE_LIMITS_AUTHENTICATED,
     );
     expect(config.requests).toBe(60);
+  });
+});
+
+describe("public API key tier", () => {
+  it("provides limits higher than the anonymous tier", () => {
+    const anonymous = resolveRateLimit("GET", "/api/markets", RATE_LIMITS);
+    const publicApi = resolveRateLimit("GET", "/api/markets", RATE_LIMITS_PUBLIC_API);
+    expect(publicApi.requests).toBeGreaterThan(anonymous.requests);
+  });
+
+  it("uses the public tier for an active X-API-Key", async () => {
+    const server = Fastify({ logger: false });
+    const store = new SlidingWindowStore();
+    let active = true;
+    const pool = {
+      query: vi.fn(async () => ({ rowCount: active ? 1 : 0, rows: [] })),
+    } as unknown as Pool;
+    registerRateLimiter(
+      server,
+      { "GET /api/markets": { requests: 3, window: 60 }, default: { requests: 2, window: 60 } },
+      store,
+      pool,
+    );
+    server.get("/api/markets", async () => ({ ok: true }));
+
+    for (let i = 0; i < 5; i++) {
+      const response = await server.inject({
+        method: "GET",
+        url: "/api/markets",
+        headers: { "x-api-key": "ipk_test" },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers["x-ratelimit-limit"]).toBe("600");
+    }
+
+    active = false;
+    for (let i = 0; i < 3; i++) {
+      const response = await server.inject({
+        method: "GET",
+        url: "/api/markets",
+        headers: { "x-api-key": "ipk_test" },
+      });
+      expect(response.statusCode).toBe(200);
+    }
+    const revokedResponse = await server.inject({
+      method: "GET",
+      url: "/api/markets",
+      headers: { "x-api-key": "ipk_test" },
+    });
+    expect(revokedResponse.statusCode).toBe(429);
+    store.destroy();
+    await server.close();
   });
 });
 

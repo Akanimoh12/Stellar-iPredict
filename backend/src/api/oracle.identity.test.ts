@@ -396,4 +396,77 @@ describe("oracle per-provider API keys at the route (#429)", () => {
 
     expect(res.statusCode).toBe(200);
   });
+
+  it("supports zero-downtime key rotation with overlapping active and expiring keys (#878)", async () => {
+    const KEY_A_NEXT = "key-for-provider-a-next";
+    const futureExpiry = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const pastExpiry = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+
+    // During overlap window: both old (with future expiry) and new keys authenticate
+    const overlapBoot = await bootWithKeys(
+      `${entry(PROVIDER_A, KEY_A)}@${futureExpiry},${entry(PROVIDER_A, KEY_A_NEXT)}`,
+      [PROVIDER_A.publicKey()],
+    );
+    app = overlapBoot.app;
+
+    const oldKeyRes = await overlapBoot.app.inject({
+      method: "POST",
+      url: "/api/v1/oracle/submit",
+      headers: { authorization: `Bearer ${KEY_A}` },
+      payload: await submission(
+        overlapBoot.oracleModule.signOracleMessage,
+        PROVIDER_A,
+        PROVIDER_A.publicKey(),
+        1,
+      ),
+    });
+    expect(oldKeyRes.statusCode).toBe(200);
+
+    const newKeyRes = await overlapBoot.app.inject({
+      method: "POST",
+      url: "/api/v1/oracle/submit",
+      headers: { authorization: `Bearer ${KEY_A_NEXT}` },
+      payload: await submission(
+        overlapBoot.oracleModule.signOracleMessage,
+        PROVIDER_A,
+        PROVIDER_A.publicKey(),
+        2,
+      ),
+    });
+    expect(newKeyRes.statusCode).toBe(200);
+    await overlapBoot.app.close();
+
+    // After expiry: old key is rejected with 401 while new key continues working
+    const postExpiryBoot = await bootWithKeys(
+      `${entry(PROVIDER_A, KEY_A)}@${pastExpiry},${entry(PROVIDER_A, KEY_A_NEXT)}`,
+      [PROVIDER_A.publicKey()],
+    );
+    app = postExpiryBoot.app;
+
+    const expiredRes = await postExpiryBoot.app.inject({
+      method: "POST",
+      url: "/api/v1/oracle/submit",
+      headers: { authorization: `Bearer ${KEY_A}` },
+      payload: await submission(
+        postExpiryBoot.oracleModule.signOracleMessage,
+        PROVIDER_A,
+        PROVIDER_A.publicKey(),
+        3,
+      ),
+    });
+    expect(expiredRes.statusCode).toBe(401);
+
+    const activeRes = await postExpiryBoot.app.inject({
+      method: "POST",
+      url: "/api/v1/oracle/submit",
+      headers: { authorization: `Bearer ${KEY_A_NEXT}` },
+      payload: await submission(
+        postExpiryBoot.oracleModule.signOracleMessage,
+        PROVIDER_A,
+        PROVIDER_A.publicKey(),
+        3,
+      ),
+    });
+    expect(activeRes.statusCode).toBe(200);
+  });
 });

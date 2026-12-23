@@ -899,10 +899,11 @@ Each API key is bound to a specific Stellar provider public key (`G...` address)
 2. The server verifies that the key is authorized to submit for the `provider` address declared in the payload (403 `FORBIDDEN` if attempting to submit on behalf of an address the key does not own).
 
 #### Credential Rotation
-Multiple API keys can be bound to the same provider in backend configuration (`ORACLE_API_KEYS` in JSON or comma-separated format). To rotate credentials without downtime:
-1. Operator issues a new secondary API key bound to the provider.
-2. Provider switches client requests to the new key.
-3. Operator deprecates and removes the old key after verification.
+Multiple API keys can be bound to the same provider in backend configuration (`ORACLE_API_KEYS` in JSON array or comma-separated format, with optional ISO-8601 UTC expiry timestamps). To rotate credentials without downtime:
+1. Operator adds the new key alongside the existing key and attaches an expiry timestamp (`@<ISO-8601-expiry>` or `"expiresAt"`) to the outgoing key, e.g.:
+   `ORACLE_API_KEYS=<provider>:sha256$<old>@2026-06-01T00:00:00Z,<provider>:sha256$<new>`
+2. Provider switches client requests to the new key while both keys remain valid during the overlap window.
+3. Once the expiry timestamp passes, the old key is automatically rejected (401) and the operator removes the expired entry during routine cleanup.
 
 ---
 

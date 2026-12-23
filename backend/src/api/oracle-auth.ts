@@ -173,6 +173,7 @@ export function authenticateOracleRequest(
     "x-api-key"?: string | string[];
   },
   credentials: readonly OracleCredential[] = config.oracleApiKeys,
+  now: Date = new Date(),
 ): OracleCredential {
   const rawHeader =
     headers.authorization ??
@@ -189,6 +190,7 @@ export function authenticateOracleRequest(
   const credential = resolveOracleCredential(
     token,
     credentials,
+    now,
   );
 
   if (credential) {

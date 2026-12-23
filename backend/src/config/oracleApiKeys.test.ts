@@ -3,6 +3,8 @@ import { describe, it, expect, vi } from "vitest";
 import {
   credentialCanSubmitFor,
   DEFAULT_DEV_API_KEY,
+  getActiveOracleCredentials,
+  isCredentialExpired,
   OracleApiKeyConfigError,
   parseOracleApiKeys,
   resolveOracleCredential,
@@ -25,8 +27,9 @@ function hashOf(key: string): string {
   return crypto.createHash("sha256").update(key, "utf8").digest("hex");
 }
 
-function hashed(provider: string, key: string): string {
-  return `${provider}:sha256$${hashOf(key)}`;
+function hashed(provider: string, key: string, expiresAt?: string): string {
+  const base = `${provider}:sha256$${hashOf(key)}`;
+  return expiresAt ? `${base}@${expiresAt}` : base;
 }
 
 describe("parseOracleApiKeys", () => {
@@ -83,12 +86,25 @@ describe("parseOracleApiKeys", () => {
       ).toThrow(/already in use by another provider/);
     });
 
-    it("rejects a provider listed twice", () => {
+    it("rejects the same key listed twice for the same provider", () => {
       expect(() =>
         parseOracleApiKeys({
-          raw: `${hashed(PROVIDER_A, "key-1")},${hashed(PROVIDER_A, "key-2")}`,
+          raw: `${hashed(PROVIDER_A, "key-1")},${hashed(PROVIDER_A, "key-1")}`,
         }),
-      ).toThrow(/appears more than once/);
+      ).toThrow(/duplicate key configured/);
+    });
+
+    it("allows multiple distinct keys for the same provider to support zero-downtime rotation", () => {
+      const credentials = parseOracleApiKeys({
+        raw: `${hashed(PROVIDER_A, "key-1", "2027-01-01T00:00:00Z")},${hashed(PROVIDER_A, "key-2")}`,
+        now: new Date("2026-06-01T00:00:00Z"),
+      });
+
+      expect(credentials).toHaveLength(2);
+      expect(credentials[0].provider).toBe(PROVIDER_A);
+      expect(credentials[0].expiresAt?.toISOString()).toBe("2027-01-01T00:00:00.000Z");
+      expect(credentials[1].provider).toBe(PROVIDER_A);
+      expect(credentials[1].expiresAt).toBeUndefined();
     });
 
     it("rejects a configured wildcard provider", () => {
@@ -105,6 +121,12 @@ describe("parseOracleApiKeys", () => {
       ["empty credential", `${PROVIDER_A}:`],
       ["short digest", `${PROVIDER_A}:sha256$abc`],
       ["non-hex digest", `${PROVIDER_A}:sha256$${"z".repeat(64)}`],
+      ["empty expiry after @", `${PROVIDER_A}:sha256$${hashOf("k")}@`],
+      ["malformed expiry", `${PROVIDER_A}:sha256$${hashOf("k")}@not-a-date`],
+      ["datetime without timezone offset", `${PROVIDER_A}:sha256$${hashOf("k")}@2026-12-31T23:59:59`],
+      ["invalid calendar date", `${PROVIDER_A}:sha256$${hashOf("k")}@2026-02-30`],
+      ["invalid JSON array", "[not valid json"],
+      ["empty JSON array", "[]"],
     ])("rejects %s", (_label, raw) => {
       expect(() => parseOracleApiKeys({ raw })).toThrow(OracleApiKeyConfigError);
     });
@@ -240,5 +262,168 @@ describe("credentialCanSubmitFor", () => {
 
     expect(credentialCanSubmitFor(dev, PROVIDER_A)).toBe(true);
     expect(credentialCanSubmitFor(dev, PROVIDER_B)).toBe(true);
+  });
+});
+
+describe("zero-downtime key rotation with expiry dates (#878)", () => {
+  const ROTATION_EXPIRY = "2026-06-15T12:00:00Z";
+  const BEFORE_EXPIRY = new Date("2026-06-15T11:59:59Z");
+  const AT_EXPIRY = new Date("2026-06-15T12:00:00Z");
+  const AFTER_EXPIRY = new Date("2026-06-15T12:00:01Z");
+
+  it("accepts both old and new keys during the overlap window, then retires the old key on expiry", () => {
+    const credentials = parseOracleApiKeys({
+      raw: `${hashed(PROVIDER_A, "old-key", ROTATION_EXPIRY)},${hashed(PROVIDER_A, "new-key")}`,
+      now: BEFORE_EXPIRY,
+    });
+
+    // Overlap window: both keys authenticate as PROVIDER_A
+    expect(resolveOracleCredential("old-key", credentials, BEFORE_EXPIRY)?.provider).toBe(
+      PROVIDER_A,
+    );
+    expect(resolveOracleCredential("new-key", credentials, BEFORE_EXPIRY)?.provider).toBe(
+      PROVIDER_A,
+    );
+    expect(getActiveOracleCredentials(credentials, BEFORE_EXPIRY)).toHaveLength(2);
+
+    // Exact boundary (now === expiresAt): old key is retired, new key still works
+    expect(resolveOracleCredential("old-key", credentials, AT_EXPIRY)).toBeNull();
+    expect(resolveOracleCredential("new-key", credentials, AT_EXPIRY)?.provider).toBe(
+      PROVIDER_A,
+    );
+
+    // After expiry: old key stays rejected, new key continues seamlessly
+    expect(resolveOracleCredential("old-key", credentials, AFTER_EXPIRY)).toBeNull();
+    expect(resolveOracleCredential("new-key", credentials, AFTER_EXPIRY)?.provider).toBe(
+      PROVIDER_A,
+    );
+    expect(getActiveOracleCredentials(credentials, AFTER_EXPIRY)).toHaveLength(1);
+  });
+
+  it("supports date-only ISO-8601 expiry (interpreted as UTC midnight) and timezone offsets", () => {
+    const credentials = parseOracleApiKeys({
+      raw: `${hashed(PROVIDER_A, "date-only", "2026-07-01")},${hashed(PROVIDER_B, "with-offset", "2026-07-01T02:00:00+02:00")}`,
+      now: new Date("2026-06-01T00:00:00Z"),
+    });
+
+    expect(credentials[0].expiresAt?.toISOString()).toBe("2026-07-01T00:00:00.000Z");
+    expect(credentials[1].expiresAt?.toISOString()).toBe("2026-07-01T00:00:00.000Z");
+    expect(isCredentialExpired(credentials[0], new Date("2026-06-30T23:59:59Z"))).toBe(false);
+    expect(isCredentialExpired(credentials[0], new Date("2026-07-01T00:00:00Z"))).toBe(true);
+  });
+
+  it("supports JSON array configuration with optional expiresAt", () => {
+    const raw = JSON.stringify([
+      {
+        provider: PROVIDER_A,
+        key: `sha256$${hashOf("json-old")}`,
+        expiresAt: ROTATION_EXPIRY,
+      },
+      {
+        provider: PROVIDER_A,
+        key: `sha256$${hashOf("json-new")}`,
+      },
+      {
+        provider: PROVIDER_B,
+        key: `sha256$${hashOf("json-b")}`,
+      },
+    ]);
+
+    const credentials = parseOracleApiKeys({
+      raw,
+      nodeEnv: "production",
+      now: BEFORE_EXPIRY,
+    });
+
+    expect(credentials).toHaveLength(3);
+    expect(resolveOracleCredential("json-old", credentials, BEFORE_EXPIRY)?.provider).toBe(
+      PROVIDER_A,
+    );
+    expect(resolveOracleCredential("json-old", credentials, AFTER_EXPIRY)).toBeNull();
+    expect(resolveOracleCredential("json-new", credentials, AFTER_EXPIRY)?.provider).toBe(
+      PROVIDER_A,
+    );
+    expect(resolveOracleCredential("json-b", credentials, AFTER_EXPIRY)?.provider).toBe(
+      PROVIDER_B,
+    );
+  });
+
+  it("warns without crashing startup when an expired key remains in config alongside an active key", () => {
+    const warn = vi.fn();
+    const credentials = parseOracleApiKeys({
+      raw: `${hashed(PROVIDER_A, "expired-key", ROTATION_EXPIRY)},${hashed(PROVIDER_A, "active-key")}`,
+      nodeEnv: "production",
+      warn,
+      now: AFTER_EXPIRY,
+    });
+
+    expect(credentials).toHaveLength(2);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("expired oracle credential"));
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("no active"));
+    expect(resolveOracleCredential("expired-key", credentials, AFTER_EXPIRY)).toBeNull();
+    expect(resolveOracleCredential("active-key", credentials, AFTER_EXPIRY)?.provider).toBe(
+      PROVIDER_A,
+    );
+  });
+
+  it("warns explicitly when a provider has no active (non-expired) keys remaining", () => {
+    const warn = vi.fn();
+    const credentials = parseOracleApiKeys({
+      raw: hashed(PROVIDER_A, "only-expired", ROTATION_EXPIRY),
+      warn,
+      now: AFTER_EXPIRY,
+    });
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("no active (non-expired)"));
+    expect(resolveOracleCredential("only-expired", credentials, AFTER_EXPIRY)).toBeNull();
+  });
+
+  it("still refuses two different providers sharing a key even with different expiry dates", () => {
+    expect(() =>
+      parseOracleApiKeys({
+        raw: `${hashed(PROVIDER_A, "shared", ROTATION_EXPIRY)},${hashed(PROVIDER_B, "shared")}`,
+        now: BEFORE_EXPIRY,
+      }),
+    ).toThrow(/already in use by another provider/);
+  });
+
+  it("integrates with authenticateOracleRequest across overlap and post-expiry", async () => {
+    const { authenticateOracleRequest } = await import("../api/oracle-auth.js");
+    const credentials = parseOracleApiKeys({
+      raw: `${hashed(PROVIDER_A, "old-key", ROTATION_EXPIRY)},${hashed(PROVIDER_A, "new-key")}`,
+      now: BEFORE_EXPIRY,
+    });
+
+    // Both old and new keys authenticate during the overlap window
+    expect(
+      authenticateOracleRequest(
+        { authorization: "Bearer old-key" },
+        credentials,
+        BEFORE_EXPIRY,
+      ).provider,
+    ).toBe(PROVIDER_A);
+    expect(
+      authenticateOracleRequest(
+        { authorization: "Bearer new-key" },
+        credentials,
+        BEFORE_EXPIRY,
+      ).provider,
+    ).toBe(PROVIDER_A);
+
+    // After expiry, old key is rejected with 401 while new key still authenticates
+    expect(() =>
+      authenticateOracleRequest(
+        { authorization: "Bearer old-key" },
+        credentials,
+        AFTER_EXPIRY,
+      ),
+    ).toThrow(/Invalid API key/);
+    expect(
+      authenticateOracleRequest(
+        { authorization: "Bearer new-key" },
+        credentials,
+        AFTER_EXPIRY,
+      ).provider,
+    ).toBe(PROVIDER_A);
   });
 });

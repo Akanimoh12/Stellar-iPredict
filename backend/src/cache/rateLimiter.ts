@@ -16,7 +16,9 @@
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { createHash, timingSafeEqual } from "node:crypto";
+import type { Pool } from "pg";
 import { config } from "../config/index.js";
+import { hashPublicApiKey, isActivePublicApiKey } from "./publicApiKeys.js";
 
 // ---------------------------------------------------------------------------
 // Shared store interface
@@ -53,6 +55,7 @@ import {
   RATE_LIMITS,
   RATE_LIMITS_AUTHENTICATED,
   RATE_LIMITS_ANONYMOUS,
+  RATE_LIMITS_PUBLIC_API,
   type RateLimitConfig,
 } from "../config/rateLimits.js";
 import { canonicalLegacyPath } from "../api/versioning.js";
@@ -60,6 +63,7 @@ export {
   RATE_LIMITS,
   RATE_LIMITS_AUTHENTICATED,
   RATE_LIMITS_ANONYMOUS,
+  RATE_LIMITS_PUBLIC_API,
   type RateLimitConfig,
 };
 
@@ -372,18 +376,24 @@ export function registerRateLimiter(
   limits: Record<string, RateLimitConfig> = RATE_LIMITS,
   /** @internal override for tests */
   overrideStore?: RateLimitStore,
+  /** Database pool used to validate issued public API keys. */
+  publicApiKeyPool?: Pool,
 ): void {
   const s: RateLimitStore = overrideStore ?? store;
 
   server.addHook(
     "onRequest",
     async (request: FastifyRequest, reply: FastifyReply) => {
-      // Internal loopback probes (e.g., Docker / Kubernetes orchestrators) are exempt
-      // on health checks to avoid false-positive restart loops (#608).
-      const isLoopback = request.ip === "127.0.0.1" || request.ip === "::1" || request.ip === "localhost";
-      const isHealthProbe = request.url.startsWith("/readyz") || request.url.startsWith("/healthz");
-      if (isLoopback && isHealthProbe) {
-        return;
+      let publicIdentity: string | null = null;
+      const publicApiKey = request.headers["x-api-key"];
+      if (publicApiKeyPool && typeof publicApiKey === "string" && publicApiKey.length > 0) {
+        try {
+          if (await isActivePublicApiKey(publicApiKeyPool, publicApiKey)) {
+            publicIdentity = `public:${hashPublicApiKey(publicApiKey)}`;
+          }
+        } catch (error) {
+          request.log.error({ err: error }, "Failed to validate public API key");
+        }
       }
 
       // Determine whether the request carries an authenticated identity.
@@ -392,11 +402,14 @@ export function registerRateLimiter(
       const identity = authenticatedIdentity(request);
       const isAuthenticated = identity !== null;
       const effectiveLimits = isAuthenticated ? RATE_LIMITS_AUTHENTICATED : limits;
-      const config = resolveRateLimit(
-        request.method,
-        request.url,
-        effectiveLimits,
-      );
+      const routeConfig = (
+        request.routeOptions as unknown as {
+          config?: { rateLimit?: RateLimitConfig };
+        }
+      ).config?.rateLimit;
+      const config =
+        routeConfig ??
+        resolveRateLimit(request.method, request.url, effectiveLimits);
       const id = identity ?? request.ip;
       // One bucket per route whichever spelling is used, so alternating
       // between /api/v1/... and its deprecated alias cannot double a budget.

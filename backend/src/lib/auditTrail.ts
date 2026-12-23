@@ -6,7 +6,7 @@
  */
 
 export interface AdminAuditEntry {
-  action: "create" | "update" | "soft_delete" | "restore" | "oracle_override";
+  action: "create" | "update" | "soft_delete" | "restore" | "oracle_override" | "purge";
   actor: string;
   targetId: string | number;
   entityType: string;

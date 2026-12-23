@@ -40,13 +40,8 @@ import { registerRateLimiter } from "./cache/rateLimiter.js";
 import { registerCacheControlHook } from "./cache/cacheControl.js";
 import { registerMetricsHook, registerMetricsEndpoint } from "./metrics.js";
 import { registerCancellationHook } from "./lib/cancellation.js";
-import { rpc } from "@stellar/stellar-sdk";
-import {
-  LOG_FIELDS,
-  parseExpectedWasmHashes,
-  verifyContractWasm,
-  type WasmCheckResult,
-} from "@ipredict/shared";
+import { startWebhookDispatcher } from "./api/webhookDispatcher.js";
+import { createCachedCheckpointReader } from "./db/checkpoint.js";
 
 // Re-exported so `@/server` stays the entry point callers already import these
 // from; they live in lib/cors.ts to keep config/index.ts out of an import cycle.
@@ -208,6 +203,29 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
           : ["127.0.0.1/32", "::1/128"],
   });
 
+  const readCachedCheckpoint = createCachedCheckpointReader(databasePool);
+  const isDataEndpoint = (url: string): boolean =>
+    /^\/api\/(?:v1\/)?(?:markets(?:\/|$)|leaderboard(?:\/|$)|profile(?:\/|$))/i.test(url);
+
+  // Append freshness metadata to indexed-data responses. The reader is shared
+  // for the server and caches the checkpoint for five seconds, so normal
+  // request traffic does not issue a checkpoint query.
+  server.addHook("onSend", async (request, reply, payload) => {
+    if (!isDataEndpoint(request.url.split("?")[0]!)) return payload;
+    try {
+      const checkpoint = await readCachedCheckpoint();
+      if (checkpoint.lastLedgerSeq !== null) {
+        reply.header("X-Indexed-Ledger", String(checkpoint.lastLedgerSeq));
+      }
+      if (checkpoint.updatedAt !== null) {
+        reply.header("X-Indexed-Ledger-Timestamp", checkpoint.updatedAt.toISOString());
+      }
+    } catch {
+      // Freshness metadata is observational; a checkpoint read failure must not fail data responses.
+    }
+    return payload;
+  });
+
   // Independent record of every route ever registered, regardless of where in
   // this function it happens — added before anything else so it can't miss a
   // route the way the OpenAPI spec generator's onRoute hook can if a plugin is
@@ -306,13 +324,15 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
       // non-browser clients that happen to send an Origin.
       callback(null, allowedOrigins.includes(origin));
     },
-    methods: ["GET", "POST", "PUT", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization", REQUEST_ID_HEADER],
+    methods: ["GET", "POST", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-API-Key", REQUEST_ID_HEADER],
     exposedHeaders: [
       REQUEST_ID_HEADER,
       "X-RateLimit-Limit",
       "X-RateLimit-Remaining",
       "X-RateLimit-Reset",
+      "X-Indexed-Ledger",
+      "X-Indexed-Ledger-Timestamp",
       "Retry-After",
     ],
     credentials: corsCredentials,
@@ -322,8 +342,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
   // Per-route rate limiting — runs before any route handler or downstream
   // middleware does real work. Registered after helmet and CORS so that a 429
   // still carries security and CORS headers; see the ordering note above.
-  registerRateLimiter(server);
-  registerCacheControlHook(server);
+  registerRateLimiter(server, undefined, undefined, databasePool);
 
   // Admin routes are enabled only with an explicit wallet allowlist and Redis.
   const adminWallets = (process.env.ADMIN_WALLETS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -395,7 +414,9 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
   // Feature routes, all of them under /api/v1. Health checks stay unversioned:
   // they are infrastructure, not part of the contract clients code against.
   server.decorate("pool", databasePool);
-  server.decorate("redis", redis);
+  if (process.env.NODE_ENV !== "test") {
+    startWebhookDispatcher(server, databasePool);
+  }
   registerApiRoutes(server);
 
 

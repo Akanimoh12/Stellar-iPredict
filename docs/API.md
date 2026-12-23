@@ -916,8 +916,15 @@ request.
 | `GET /api/markets` | 60 | 60s |
 | `GET /api/markets/search` | 60 | 60s |
 | `GET /api/markets/:id` | 120 | 60s |
+| `GET /api/profile/*` | 20 | 60s |
 | `POST /api/oracle/*` | 10 | 60s |
 | default (everything else) | 30 | 60s |
+
+Profile routes use a shared stricter 20-request-per-60-second bucket for
+authenticated and anonymous clients. Buckets are keyed per client identity
+(authenticated API identity or client IP), so separate clients receive
+independent budgets. Exceeding the bucket returns `429` and a `Retry-After`
+header indicating seconds until the current window resets.
 
 ## Caching
 
@@ -935,6 +942,10 @@ Read-heavy endpoints use a Redis cache-aside layer (`backend/src/cache/`):
 The keys use the `ipredict:v1` namespace; see
 `backend/src/cache/cacheKeys.ts`. The indexer invalidates these keys when it
 writes new events, so the API never serves stale-on-chain data for long.
+
+Market-list cache entries use stale-while-revalidate: after their soft expiry,
+requests receive the stale value immediately while one background refresh is
+coordinated by a short Redis lock. A longer hard TTL is the safety limit.
 
 ## Environment Variables
 

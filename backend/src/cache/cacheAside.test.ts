@@ -20,6 +20,16 @@ function createFakeRedis() {
       return store.get(key) ?? null;
     }),
 
+    set: vi.fn(
+      async (
+        _key: string,
+        _value: string,
+        _mode: "EX",
+        _seconds: number,
+        _nx: "NX",
+      ): Promise<"OK" | null> => "OK",
+    ),
+
     setex: vi.fn(
       async (key: string, _ttl: number, value: string): Promise<"OK"> => {
         store.set(key, value);
@@ -169,6 +179,41 @@ describe("getOrSet", () => {
 
     expect(result).toBe("fresh");
     expect(loader).toHaveBeenCalledTimes(1);
+  });
+
+  it("serves stale markets and starts only one SWR refresh", async () => {
+    redis._store.set(
+      "markets",
+      JSON.stringify({
+        __swr: true,
+        softExpiresAt: Date.now() - 1000,
+        value: [{ id: 1, name: "stale" }],
+      }),
+    );
+    let lockHeld = false;
+    redis.set.mockImplementation(async () => {
+      if (lockHeld) return null;
+      lockHeld = true;
+      return "OK";
+    });
+    const loader = vi.fn(async () => [{ id: 1, name: "fresh" }]);
+
+    const results = await Promise.all(
+      [1, 2, 3].map(() =>
+        getOrSet(redis as any, "markets", 30, loader, {
+          softTtlSec: 30,
+          hardTtlSec: 60,
+          refreshLockSec: 5,
+        }),
+      ),
+    );
+
+    expect(results).toEqual([
+      [{ id: 1, name: "stale" }],
+      [{ id: 1, name: "stale" }],
+      [{ id: 1, name: "stale" }],
+    ]);
+    await vi.waitFor(() => expect(loader).toHaveBeenCalledTimes(1));
   });
 
   it("handles arrays as cache values", async () => {

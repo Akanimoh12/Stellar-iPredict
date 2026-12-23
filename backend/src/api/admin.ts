@@ -3,6 +3,14 @@ import type { Redis } from "ioredis";
 import { createHash, randomBytes } from "node:crypto";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import type { MaintenanceState, MaintenanceMode } from "../lib/maintenance.js";
+import type { Redis } from "ioredis";
+import { timingSafeEqual } from "node:crypto";
+import {
+  isAllowedCachePurgePrefix,
+  purgeCacheByPrefix,
+  type RedisScanner,
+} from "../cache/invalidate.js";
+import { AuditTrailManager, auditTrailManager } from "../lib/auditTrail.js";
 
 const CHALLENGE_TTL = 120;
 const SESSION_TTL = 300;
@@ -12,10 +20,10 @@ const randomId = () => randomBytes(32).toString("hex");
 
 export interface AdminRoutesOptions {
   maintenanceState: MaintenanceState;
-  redis: Redis;
-  adminWallets: readonly string[];
-  /** Stable deployment-specific audience, configured by the operator. */
-  authDomain: string;
+  adminSecret?: string;
+  redis?: Redis;
+  auditManager?: AuditTrailManager;
+  operatorIdentity?: string;
 }
 
 export const createAdminRoutes = (options: AdminRoutesOptions): FastifyPluginAsync => {
@@ -82,9 +90,52 @@ export const createAdminRoutes = (options: AdminRoutesOptions): FastifyPluginAsy
       if (!mode || !["off", "read_only", "full"].includes(mode)) {
         return reply.status(400).send({ error: "Bad Request", message: 'mode must be one of: "off", "read_only", "full"' });
       }
-      const previous = await options.maintenanceState.getMode();
-      await options.maintenanceState.setMode(mode);
-      return { mode, previous };
-    });
+    );
+
+    const purgeCache = async (prefix: unknown) => {
+      if (typeof prefix !== "string" || !isAllowedCachePurgePrefix(prefix)) {
+        return {
+          statusCode: 400,
+          body: { error: "Bad Request", message: "Unknown cache purge prefix" },
+        };
+      }
+      if (!options.redis) {
+        return {
+          statusCode: 503,
+          body: { error: "Service Unavailable", message: "Redis is unavailable" },
+        };
+      }
+
+      const deleted = await purgeCacheByPrefix(
+        options.redis as unknown as RedisScanner,
+        prefix,
+      );
+      const actor = options.operatorIdentity ?? "admin";
+      (options.auditManager ?? auditTrailManager).recordAdminAudit(
+        {
+          action: "purge",
+          actor,
+          targetId: prefix,
+          entityType: "cache",
+          timestamp: new Date(),
+          metadata: { prefix, deleted },
+        },
+        server.log,
+      );
+
+      return { statusCode: 200, body: { prefix, deleted } };
+    };
+
+    // POST /admin/cache/purge — delete keys below an allow-listed prefix.
+    server.post<{ Body: { prefix?: string } }>(
+      "/admin/cache/purge",
+      async (request, reply) => {
+        if (!authenticate(request.headers.authorization)) {
+          return reply.status(401).send({ error: "Unauthorized" });
+        }
+        const result = await purgeCache(request.body?.prefix);
+        return reply.status(result.statusCode).send(result.body);
+      },
+    );
   };
 };

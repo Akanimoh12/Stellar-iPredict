@@ -71,6 +71,29 @@ export function jitteredTtl(
   return ttlSec + Math.floor(ttlSec * TTL_JITTER_RATIO * random());
 }
 
+export interface StaleWhileRevalidateOptions {
+  softTtlSec: number;
+  hardTtlSec: number;
+  refreshLockSec: number;
+}
+
+interface SwrEnvelope<T> {
+  __swr: true;
+  softExpiresAt: number;
+  value: T;
+}
+
+const SWR_ENVELOPE_MARKER = "__swr";
+
+function isSwrEnvelope(value: unknown): value is SwrEnvelope<unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as { __swr?: unknown }).__swr === true &&
+    typeof (value as { softExpiresAt?: unknown }).softExpiresAt === "number"
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -118,7 +141,8 @@ export async function getOrSet<T>(
   redis: Redis,
   key: string,
   ttlSec: number,
-  loader: () => Promise<T>
+  loader: () => Promise<T>,
+  swr?: StaleWhileRevalidateOptions
 ): Promise<T> {
   const circuit = getCircuitBreaker();
 
@@ -139,6 +163,15 @@ export async function getOrSet<T>(
       if (cached !== null) {
         try {
           const value = JSON.parse(cached) as T;
+          if (swr && isSwrEnvelope(value)) {
+            recordCacheHit(key);
+            if (value.softExpiresAt > Date.now()) {
+              return value.value as T;
+            }
+
+            void refreshWithSwrLock(redis, key, loader, swr);
+            return value.value as T;
+          }
           if (value === null) {
             // A stored "not found" — the negative cache answered, no loader ran.
             recordNegativeCacheHit(key);
@@ -169,7 +202,18 @@ export async function getOrSet<T>(
     const serialised = JSON.stringify(value);
     if (serialised !== undefined) {
       try {
-        await redis.setex(key, jitteredTtl(ttlSec), serialised);
+        const cachedValue = swr
+          ? JSON.stringify({
+              [SWR_ENVELOPE_MARKER]: true,
+              softExpiresAt: Date.now() + swr.softTtlSec * 1000,
+              value,
+            })
+          : serialised;
+        await redis.setex(
+          key,
+          jitteredTtl(swr ? swr.hardTtlSec : ttlSec),
+          cachedValue,
+        );
         circuit.recordSuccess();
       } catch (error) {
         circuit.recordFailure();
@@ -203,6 +247,50 @@ export async function getOrSet<T>(
       throw error;
     }
   );
+}
+
+async function refreshWithSwrLock<T>(
+  redis: Redis,
+  key: string,
+  loader: () => Promise<T>,
+  swr: StaleWhileRevalidateOptions,
+): Promise<void> {
+  const circuit = getCircuitBreaker();
+  if (!circuit.canAttempt()) return;
+
+  try {
+    const redisWithSet = redis as unknown as {
+      set(
+        key: string,
+        value: string,
+        mode: "EX",
+        seconds: number,
+        nx: "NX",
+      ): Promise<string | null>;
+    };
+    const acquired = await redisWithSet.set(
+      `${key}:swr-lock`,
+      "1",
+      "EX",
+      swr.refreshLockSec,
+      "NX",
+    );
+    if (acquired !== "OK") return;
+
+    await withSingleFlight(key, "swr-refresh", async () => {
+      const value = await loader();
+      const serialised = JSON.stringify({
+        [SWR_ENVELOPE_MARKER]: true,
+        softExpiresAt: Date.now() + swr.softTtlSec * 1000,
+        value,
+      });
+      await redis.setex(key, jitteredTtl(swr.hardTtlSec), serialised);
+    });
+    circuit.recordSuccess();
+  } catch (error) {
+    circuit.recordFailure();
+    logCacheFailure(error);
+  }
 }
 
 /**

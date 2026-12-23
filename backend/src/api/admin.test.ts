@@ -4,8 +4,21 @@ import { Keypair } from "@stellar/stellar-sdk";
 import type { Redis } from "ioredis";
 import { createAdminRoutes } from "./admin.js";
 import type { MaintenanceState } from "../lib/maintenance.js";
+import type { Redis } from "ioredis";
+import { AuditTrailManager } from "../lib/auditTrail.js";
 
-describe("wallet-bound admin authentication", () => {
+function buildTestServer(
+  maintenanceState: MaintenanceState,
+  adminSecret?: string,
+  redis?: Redis,
+  auditManager?: AuditTrailManager,
+): FastifyInstance {
+  const app = Fastify({ logger: false });
+  app.register(createAdminRoutes({ maintenanceState, adminSecret, redis, auditManager }));
+  return app;
+}
+
+describe("Admin maintenance routes", () => {
   let app: FastifyInstance;
   let state: MaintenanceState;
   let redis: Redis;
@@ -79,5 +92,52 @@ describe("wallet-bound admin authentication", () => {
     expect(stale.statusCode).toBe(401);
     const expired = await app.inject({ method: "POST", url: "/admin/auth/session", payload: { challengeId: c.challengeId, signature: admin.sign(Buffer.from(c.message)).toString("base64") } });
     expect(expired.statusCode).toBe(401);
+  });
+
+  describe("POST /admin/cache/purge", () => {
+    it("rejects an unknown prefix", async () => {
+      app = buildTestServer(mockState, SECRET);
+      await app.ready();
+
+      const res = await app.inject({
+        method: "POST",
+        url: "/admin/cache/purge",
+        headers: { authorization: `Bearer ${SECRET}` },
+        payload: { prefix: "unknown" },
+      });
+
+      expect(res.statusCode).toBe(400);
+    });
+
+    it("purges with SCAN and writes an audit entry", async () => {
+      const scan = vi.fn().mockResolvedValue(["0", ["ipredict:v1:markets:all"]]);
+      const del = vi.fn().mockResolvedValue(1);
+      const auditManager = new AuditTrailManager();
+      app = buildTestServer(
+        mockState,
+        SECRET,
+        { scan, del } as unknown as Redis,
+        auditManager,
+      );
+      await app.ready();
+
+      const res = await app.inject({
+        method: "POST",
+        url: "/admin/cache/purge",
+        headers: { authorization: `Bearer ${SECRET}` },
+        payload: { prefix: "markets" },
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ prefix: "markets", deleted: 1 });
+      expect(scan).toHaveBeenCalled();
+      expect(auditManager.getAllAuditEntries()).toHaveLength(1);
+      expect(auditManager.getAllAuditEntries()[0]).toMatchObject({
+        action: "purge",
+        actor: "admin",
+        targetId: "markets",
+        entityType: "cache",
+      });
+    });
   });
 });

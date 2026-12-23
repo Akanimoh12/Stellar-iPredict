@@ -392,11 +392,14 @@ export function registerRateLimiter(
       const identity = authenticatedIdentity(request);
       const isAuthenticated = identity !== null;
       const effectiveLimits = isAuthenticated ? RATE_LIMITS_AUTHENTICATED : limits;
-      const config = resolveRateLimit(
-        request.method,
-        request.url,
-        effectiveLimits,
-      );
+      const routeConfig = (
+        request.routeOptions as unknown as {
+          config?: { rateLimit?: RateLimitConfig };
+        }
+      ).config?.rateLimit;
+      const config =
+        routeConfig ??
+        resolveRateLimit(request.method, request.url, effectiveLimits);
       const id = identity ?? request.ip;
       // One bucket per route whichever spelling is used, so alternating
       // between /api/v1/... and its deprecated alias cannot double a budget.

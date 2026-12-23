@@ -367,8 +367,20 @@ export function createMarketsRoutes(
       );
 
             const result = redis
-        ? await getOrSet(redis, key, ttl, () =>
-            getMarkets({ filter, category, sort, page, limit, cursor, keyset }, cancellableDb)
+        ? await getOrSet(
+            redis,
+            key,
+            ttl,
+            () =>
+              getMarkets(
+                { filter, category, sort, page, limit, cursor, keyset },
+                cancellableDb,
+              ),
+            {
+              softTtlSec: ttl,
+              hardTtlSec: ttl * 2,
+              refreshLockSec: 5,
+            },
           )
         : await getMarkets({ filter, category, sort, page, limit, cursor, keyset }, cancellableDb);
 

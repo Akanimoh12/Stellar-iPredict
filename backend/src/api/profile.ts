@@ -199,10 +199,15 @@ export const profileRoutes: FastifyPluginAsync = async (server: FastifyInstance)
     : undefined;
   const db: Queryable = decoratedPool ?? pool;
 
+  // Profile enumeration is intentionally stricter than the API default. The
+  // global limiter reads this route config and keys its bucket by client.
+  const profileRouteConfig = { rateLimit: { requests: 20, window: 60 } };
+
   // ── GET /api/v1/profile/:address/claimable (#1172) ─────────────────────────
   server.get<{ Params: { address: string } }>(
     "/profile/:address/claimable",
     {
+      config: profileRouteConfig,
       schema: {
         summary: "Positions a user can still claim",
         description:
@@ -275,6 +280,7 @@ export const profileRoutes: FastifyPluginAsync = async (server: FastifyInstance)
   server.get<{ Params: { address: string }; Querystring: { page?: number; limit?: number; cursor?: string } }>(
     "/profile/:address/referrals",
     {
+      config: profileRouteConfig,
       schema: {
         summary: "A user's referral count, earnings and referred addresses",
         description:
@@ -367,6 +373,7 @@ export const profileRoutes: FastifyPluginAsync = async (server: FastifyInstance)
   server.get<{ Params: { address: string }; Querystring: { page?: number; limit?: number } }>(
     "/profile/:address/bets",
     {
+      config: profileRouteConfig,
       schema: {
         summary: "Get a user's paginated bet history",
         description:
@@ -451,6 +458,7 @@ export const profileRoutes: FastifyPluginAsync = async (server: FastifyInstance)
   server.get<{ Params: { address: string } }>(
     "/profile/:address/bets.csv",
     {
+      config: profileRouteConfig,
       schema: {
         summary: "Stream a user's complete bet history as CSV",
         description:
@@ -490,6 +498,7 @@ export const profileRoutes: FastifyPluginAsync = async (server: FastifyInstance)
   server.get<{ Params: { address: string } }>(
     "/profile/:address",
     {
+      config: profileRouteConfig,
       schema: {
         summary: "Get a user's profile: their bets and leaderboard stats",
         description:

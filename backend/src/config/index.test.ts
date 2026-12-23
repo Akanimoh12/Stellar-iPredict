@@ -63,4 +63,19 @@ describe("envSchema configuration validation", () => {
       expect(issue).toBeDefined();
     }
   });
+
+  it("reports every invalid required variable", () => {
+    const result = envSchema.safeParse({
+      PORT: "not-a-port",
+      DB_POOL_SIZE: "not-a-number",
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      const names = result.error.issues.map((issue) => issue.path.join("."));
+      expect(names).toContain("DATABASE_URL");
+      expect(names).toContain("ORACLE_API_KEY");
+      expect(names).toContain("PORT");
+      expect(names).toContain("DB_POOL_SIZE");
+    }
+  });
 });

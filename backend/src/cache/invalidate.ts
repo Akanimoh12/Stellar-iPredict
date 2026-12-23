@@ -26,13 +26,92 @@
 import type { Redis } from "ioredis";
 import { getCircuitBreaker } from "./circuitBreaker.js";
 import {
+  CACHE_ENTITIES,
+  CACHE_NAMESPACE,
   marketKey,
   marketsAllKey,
   marketsActiveKey,
   leaderboardKey,
   betsKey,
   oddsKey,
+  getVersion,
 } from "./cacheKeys.js";
+
+// Cache prefixes that are safe to purge administratively. Entity names are
+// accepted for operators; fully-qualified, current-version prefixes are also
+// accepted and normalized to the same entity.
+export const ALLOWED_CACHE_PURGE_PREFIXES = [
+  ...CACHE_ENTITIES,
+  ...CACHE_ENTITIES.map(
+    (entity) => `${CACHE_NAMESPACE}:${getVersion()}:${entity}:`,
+  ),
+] as readonly string[];
+export const CACHE_PURGE_PREFIXES = ALLOWED_CACHE_PURGE_PREFIXES;
+
+function entityFromAllowedPrefix(prefix: string): (typeof CACHE_ENTITIES)[number] | undefined {
+  const entity = (CACHE_ENTITIES as readonly string[]).find(
+    (candidate) => prefix === candidate,
+  );
+  if (entity) return entity as (typeof CACHE_ENTITIES)[number];
+
+  const currentPrefix = `${CACHE_NAMESPACE}:${getVersion()}:`;
+  if (!prefix.startsWith(currentPrefix)) return undefined;
+  const entitySegment = prefix.slice(currentPrefix.length).replace(/:+$/, "");
+  return (CACHE_ENTITIES as readonly string[]).includes(entitySegment)
+    ? (entitySegment as (typeof CACHE_ENTITIES)[number])
+    : undefined;
+}
+
+export function isAllowedCachePurgePrefix(prefix: string): boolean {
+  return entityFromAllowedPrefix(prefix) !== undefined;
+}
+
+export interface RedisScanner {
+  scan: (...args: any[]) => Promise<[string, string[]]>;
+  del: (...keys: string[]) => Promise<number>;
+}
+
+/**
+ * Purge keys below an allow-listed cache prefix using SCAN (never KEYS).
+ * Returns the number of keys deleted.
+ */
+export async function purgeCacheByPrefix(
+  redis: RedisScanner,
+  prefix: string,
+): Promise<number> {
+  const entity = entityFromAllowedPrefix(prefix);
+  if (!entity) throw new Error("Unknown cache purge prefix");
+
+  const pattern = `${CACHE_NAMESPACE}:${getVersion()}:${entity}:*`;
+  const circuit = getCircuitBreaker();
+  if (!circuit.canAttempt()) return 0;
+
+  let cursor = "0";
+  let deleted = 0;
+  try {
+    do {
+      const [nextCursor, keys] = await (redis.scan as (...args: any[]) => Promise<[string, string[]]>)(
+        cursor,
+        "MATCH",
+        pattern,
+        "COUNT",
+        100,
+      );
+      cursor = nextCursor;
+      if (keys.length > 0) {
+        deleted += await (redis.del as (...args: string[]) => Promise<number>)(
+          ...keys,
+        );
+      }
+    } while (cursor !== "0");
+    circuit.recordSuccess();
+    return deleted;
+  } catch (error) {
+    circuit.recordFailure();
+    logCacheFailure(error);
+    return 0;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Core primitive

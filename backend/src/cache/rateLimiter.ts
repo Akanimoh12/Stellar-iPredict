@@ -396,18 +396,20 @@ export function registerRateLimiter(
         }
       }
 
-      const authenticatedIdentityValue = authenticatedIdentity(request);
-      const identity = publicIdentity ?? authenticatedIdentityValue;
-      const effectiveLimits = publicIdentity
-        ? RATE_LIMITS_PUBLIC_API
-        : authenticatedIdentityValue
-          ? RATE_LIMITS_AUTHENTICATED
-          : limits;
-      const config = resolveRateLimit(
-        request.method,
-        request.url,
-        effectiveLimits,
-      );
+      // Determine whether the request carries an authenticated identity.
+      // Authenticated callers get the higher per-identity budget from
+      // RATE_LIMITS_AUTHENTICATED and are keyed by identity, not IP (#485).
+      const identity = authenticatedIdentity(request);
+      const isAuthenticated = identity !== null;
+      const effectiveLimits = isAuthenticated ? RATE_LIMITS_AUTHENTICATED : limits;
+      const routeConfig = (
+        request.routeOptions as unknown as {
+          config?: { rateLimit?: RateLimitConfig };
+        }
+      ).config?.rateLimit;
+      const config =
+        routeConfig ??
+        resolveRateLimit(request.method, request.url, effectiveLimits);
       const id = identity ?? request.ip;
       // One bucket per route whichever spelling is used, so alternating
       // between /api/v1/... and its deprecated alias cannot double a budget.

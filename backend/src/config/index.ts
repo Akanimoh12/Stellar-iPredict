@@ -19,6 +19,10 @@ export const envSchema = z.object({
   DATABASE_URL: z
     .string({ message: "DATABASE_URL is required" })
     .min(1, "DATABASE_URL is required"),
+  DATABASE_READ_URL: blankAsUnset(z.string()),
+  READ_DATABASE_URL: blankAsUnset(z.string()),
+  DATABASE_REPLICA_URL: blankAsUnset(z.string()),
+  HOST: z.string().optional().default("0.0.0.0"),
   PORT: z
     .string()
     .optional()
@@ -39,6 +43,91 @@ export const envSchema = z.object({
     .optional()
     .transform((v) => (v !== undefined ? Number(v) : 5000))
     .pipe(z.number().int().nonnegative()),
+  DB_READ_POOL_SIZE: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 10))
+    .pipe(z.number().int().positive()),
+  DB_SLOW_QUERY_THRESHOLD_MS: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 200))
+    .pipe(z.number().int().nonnegative()),
+  DB_STATEMENT_TIMEOUT_MS: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 30000))
+    .pipe(z.number().int().positive()),
+  DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 60000))
+    .pipe(z.number().int().positive()),
+  READ_AFTER_WRITE_WINDOW_MS: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 2000))
+    .pipe(z.number().int().nonnegative()),
+  READ_AFTER_WRITE_MS: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 2000))
+    .pipe(z.number().int().nonnegative()),
+  REPLICA_MAX_LAG_MS: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 5000))
+    .pipe(z.number().int().nonnegative()),
+  REPLICA_LAG_THRESHOLD_MS: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 5000))
+    .pipe(z.number().int().nonnegative()),
+  REPLICA_LAG_POLL_INTERVAL_MS: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 15000))
+    .pipe(z.number().int().positive()),
+  REPLICA_FAILURE_COOLDOWN_MS: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 5000))
+    .pipe(z.number().int().positive()),
+  RESOLUTION_GRACE_SECONDS: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 7200))
+    .pipe(z.number().int().positive()),
+  RESOLUTION_STALLED_SECONDS: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 7200))
+    .pipe(z.number().int().positive()),
+  UNMAPPABLE_SWEEP_WINDOW_SECONDS: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 2592000))
+    .pipe(z.number().int().positive()),
+  UNMAPPABLE_SWEEP_LIMIT: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 100))
+    .pipe(z.number().int().positive()),
+  METRICS_TOKEN: blankAsUnset(z.string().min(1)),
+  RATE_LIMIT_DEFAULT: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 30))
+    .pipe(z.number().int().positive()),
+  RATE_LIMIT_WINDOW_SECONDS: z
+    .string()
+    .optional()
+    .transform((v) => (v !== undefined ? Number(v) : 60))
+    .pipe(z.number().int().positive()),
+  SECRETS_BACKEND: z.enum(["env", "env-file", "vault"]).optional().default("env"),
+  SECRETS_ENV_FILE: z.string().optional().default(".env"),
+  SECRETS_ENV_FILE_REQUIRED: optionalBool.default(false),
+  NETWORK_PASSPHRASE: z.string().optional(),
   LOG_LEVEL: z
     .enum(["debug", "info", "warn", "error"])
     .optional()
@@ -47,7 +136,23 @@ export const envSchema = z.object({
   CORS_ORIGINS: z
     .string()
     .optional()
-    .transform((v) => parseCorsOrigins(v)),
+    .superRefine((v, ctx) => {
+      try {
+        parseCorsOrigins(v);
+      } catch (error) {
+        ctx.addIssue({
+          code: "custom",
+          message: error instanceof Error ? error.message : "Invalid CORS_ORIGINS",
+        });
+      }
+    })
+    .transform((v) => {
+      try {
+        return parseCorsOrigins(v);
+      } catch {
+        return [];
+      }
+    }),
   CORS_CREDENTIALS: optionalBool.default(false),
   REDIS_URL: z.string().optional().default("redis://localhost:6379"),
   SOROBAN_RPC_URL: z.string().url().optional(),

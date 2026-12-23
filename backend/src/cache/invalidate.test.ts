@@ -18,6 +18,8 @@ import {
   invalidateOnBetPlaced,
   invalidateOnMarketResolved,
   invalidateOnMarketCancelled,
+  purgeCacheByPrefix,
+  isAllowedCachePurgePrefix,
   cacheFailureLogCount,
   resetFailureLogger,
 } from "./invalidate.js";
@@ -95,6 +97,38 @@ function seedAll(redis: FakeRedis, marketId: number): void {
 describe("invalidate()", () => {
   it("is exported from the module", () => {
     expect(typeof invalidate).toBe("function");
+  });
+
+  describe("purgeCacheByPrefix()", () => {
+    it("rejects prefixes outside the allowlist", () => {
+      expect(isAllowedCachePurgePrefix("secret")).toBe(false);
+    });
+
+    it("uses SCAN and deletes matching keys", async () => {
+      const scan = vi
+        .fn()
+        .mockResolvedValueOnce([
+          "1",
+          ["ipredict:v1:markets:all", "ipredict:v1:markets:active"],
+        ])
+        .mockResolvedValueOnce(["0", ["ipredict:v1:markets:search:a"]]);
+      const del = vi.fn().mockResolvedValue(1);
+
+      const deleted = await purgeCacheByPrefix(
+        { scan, del } as any,
+        "markets",
+      );
+
+      expect(deleted).toBe(2);
+      expect(scan).toHaveBeenCalledTimes(2);
+      expect(scan.mock.calls[0]).toEqual([
+        "0",
+        "MATCH",
+        "ipredict:v1:markets:*",
+        "COUNT",
+        100,
+      ]);
+    });
   });
 
   it("deletes a single key", async () => {

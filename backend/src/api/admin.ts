@@ -1,6 +1,13 @@
 import type { FastifyPluginAsync } from "fastify";
 import type { MaintenanceState, MaintenanceMode } from "../lib/maintenance.js";
+import type { Redis } from "ioredis";
 import { timingSafeEqual } from "node:crypto";
+import {
+  isAllowedCachePurgePrefix,
+  purgeCacheByPrefix,
+  type RedisScanner,
+} from "../cache/invalidate.js";
+import { AuditTrailManager, auditTrailManager } from "../lib/auditTrail.js";
 
 /**
  * Admin endpoints — privileged operations requiring authentication.
@@ -25,6 +32,9 @@ function constantTimeCompare(a: string, b: string): boolean {
 export interface AdminRoutesOptions {
   maintenanceState: MaintenanceState;
   adminSecret?: string;
+  redis?: Redis;
+  auditManager?: AuditTrailManager;
+  operatorIdentity?: string;
 }
 
 export const createAdminRoutes = (options: AdminRoutesOptions): FastifyPluginAsync => {
@@ -83,6 +93,52 @@ export const createAdminRoutes = (options: AdminRoutesOptions): FastifyPluginAsy
 
         return reply.status(200).send({ mode, previous: oldMode });
       }
+    );
+
+    const purgeCache = async (prefix: unknown) => {
+      if (typeof prefix !== "string" || !isAllowedCachePurgePrefix(prefix)) {
+        return {
+          statusCode: 400,
+          body: { error: "Bad Request", message: "Unknown cache purge prefix" },
+        };
+      }
+      if (!options.redis) {
+        return {
+          statusCode: 503,
+          body: { error: "Service Unavailable", message: "Redis is unavailable" },
+        };
+      }
+
+      const deleted = await purgeCacheByPrefix(
+        options.redis as unknown as RedisScanner,
+        prefix,
+      );
+      const actor = options.operatorIdentity ?? "admin";
+      (options.auditManager ?? auditTrailManager).recordAdminAudit(
+        {
+          action: "purge",
+          actor,
+          targetId: prefix,
+          entityType: "cache",
+          timestamp: new Date(),
+          metadata: { prefix, deleted },
+        },
+        server.log,
+      );
+
+      return { statusCode: 200, body: { prefix, deleted } };
+    };
+
+    // POST /admin/cache/purge — delete keys below an allow-listed prefix.
+    server.post<{ Body: { prefix?: string } }>(
+      "/admin/cache/purge",
+      async (request, reply) => {
+        if (!authenticate(request.headers.authorization)) {
+          return reply.status(401).send({ error: "Unauthorized" });
+        }
+        const result = await purgeCache(request.body?.prefix);
+        return reply.status(result.statusCode).send(result.body);
+      },
     );
   };
 };

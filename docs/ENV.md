@@ -58,7 +58,7 @@ Deployed Soroban contract addresses (C... format) from deployment manifests (`de
 |---|---|---|---|
 | `PORT` | Optional | `4000` | Port for the HTTP API server to listen on. |
 | `HOST` | Optional | `0.0.0.0` | Host interface to bind HTTP server to. |
-| `CORS_ORIGINS` | **Yes** | Localhost only | Comma-separated list of allowed browser origins (wildcard entries are rejected during startup validation). |
+| `CORS_ORIGINS` | Optional | Localhost origins | Comma-separated list of allowed browser origins (wildcard entries are rejected during startup validation). |
 | `CORS_CREDENTIALS` | Optional | `false` | Enables credentialed CORS. Wildcard origins are rejected during startup validation. |
 | `TRUSTED_PROXIES` | Optional | `127.0.0.1/32,::1/128` | Comma-separated CIDR ranges of reverse proxies allowed for `X-Forwarded-For` resolution. |
 | `BODY_LIMIT_BYTES` | Optional | `16384` (16 KiB) | Global maximum request payload size in bytes (returns 413 if exceeded). |
@@ -71,11 +71,31 @@ Deployed Soroban contract addresses (C... format) from deployment manifests (`de
 | Variable | Required (Prod) | Default | Description |
 |---|---|---|---|
 | `DB_POOL_SIZE` | Optional | `10` | Maximum number of concurrent connections in pg pool. |
+| `DB_READ_POOL_SIZE` | Optional | `DB_POOL_SIZE` (`10`) | Maximum concurrent connections in the read-replica pool. |
 | `DB_IDLE_TIMEOUT_MS` | Optional | `30000` (30s) | Time before an idle client connection is terminated. |
 | `DB_CONNECTION_TIMEOUT_MS` | Optional | `5000` (5s) | Connection acquisition timeout from pg pool. |
 | `DB_SLOW_QUERY_THRESHOLD_MS` | Optional | `200` (200ms) | Query duration threshold for logging slow query warnings. |
 | `DB_STATEMENT_TIMEOUT_MS` | Optional | `30000` (30s) | PostgreSQL statement timeout for queries. |
 | `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS`| Optional | `60000` (60s) | PostgreSQL idle-in-transaction timeout. |
+| `DATABASE_READ_URL` | Optional | — | Preferred read-replica URL (aliases: `READ_DATABASE_URL`, `DATABASE_REPLICA_URL`). |
+| `READ_AFTER_WRITE_WINDOW_MS` | Optional | `2000` | Write pinning window for session reads. Alias: `READ_AFTER_WRITE_MS`. |
+| `REPLICA_MAX_LAG_MS` | Optional | `5000` | Maximum allowed replica replay lag. Alias: `REPLICA_LAG_THRESHOLD_MS`. |
+| `REPLICA_LAG_POLL_INTERVAL_MS` | Optional | `15000` | Interval for replica lag sampling. |
+| `REPLICA_FAILURE_COOLDOWN_MS` | Optional | `5000` | Backoff after replica health-check failures. |
+
+### Backend Operational Settings
+| Variable | Required (Prod) | Default | Description |
+|---|---|---|---|
+| `METRICS_TOKEN` | Optional | — | Shared secret required to access `GET /metrics`; when unset, the metrics endpoint is unauthenticated. |
+| `RATE_LIMIT_DEFAULT` | Optional | `30` | Default anonymous requests per rate-limit window. |
+| `RATE_LIMIT_WINDOW_SECONDS` | Optional | `60` | Rate-limit window length in seconds. |
+| `SECRETS_BACKEND` | Optional | `env` | Secret source: `env`, `env-file`, or `vault`. |
+| `SECRETS_ENV_FILE` | Optional | `.env` | Environment file used when `SECRETS_BACKEND=env-file`. |
+| `SECRETS_ENV_FILE_REQUIRED` | Optional | `false` | Require the configured secrets environment file to exist. |
+| `RESOLUTION_GRACE_SECONDS` | Optional | `7200` | Resolution grace period in seconds. |
+| `RESOLUTION_STALLED_SECONDS` | Optional | `7200` | Stalled-resolution threshold in seconds. |
+| `UNMAPPABLE_SWEEP_WINDOW_SECONDS` | Optional | `2592000` | Unmappable market sweep lookahead window. |
+| `UNMAPPABLE_SWEEP_LIMIT` | Optional | `100` | Maximum unmappable sweep candidates. |
 
 ### Authentication & Rate Limits
 | Variable | Required (Prod) | Default | Description |

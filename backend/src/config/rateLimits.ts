@@ -23,6 +23,8 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
   "GET /api/profile/*": { requests: 20, window: 60 },
   "POST /api/oracle/*": { requests: 10, window: 60 },
   "POST /api/v1/oracle/submit": { requests: 10, window: 60 },
+  "POST /admin/auth/challenge": { requests: 10, window: 60 },
+  "POST /admin/auth/session": { requests: 10, window: 60 },
   "GET /readyz": { requests: 120, window: 60 },
   "GET /healthz": { requests: 300, window: 60 },
   "GET /resolution-status": { requests: 60, window: 60 },

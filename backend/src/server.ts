@@ -28,6 +28,9 @@ import { config } from "./config/index.js";
 import { pingDb, withHealthTimeout } from "./db/health.js";
 import { pingRedis } from "./db/redis.js";
 
+import { createAdminRoutes } from "./api/admin.js";
+import { createMaintenanceState } from "./lib/maintenance.js";
+import { registerMaintenanceMiddleware } from "./middleware/maintenance.js";
 import { createMarketsRoutes } from "./api/markets.js";
 import { registerLiveMarketRoutes, broadcastMarketUpdate } from "./api/live.js";
 import { registerStatsRoutes } from "./api/stats.js";
@@ -340,6 +343,17 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
   // middleware does real work. Registered after helmet and CORS so that a 429
   // still carries security and CORS headers; see the ordering note above.
   registerRateLimiter(server, undefined, undefined, databasePool);
+
+  // Admin routes are enabled only with an explicit wallet allowlist and Redis.
+  const adminWallets = (process.env.ADMIN_WALLETS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (adminWallets.length) {
+    if (!redis) throw new Error("Redis is required when ADMIN_WALLETS is configured");
+    const authDomain = process.env.ADMIN_AUTH_DOMAIN ?? "";
+    const maintenanceState = createMaintenanceState(redis, "off");
+    server.decorate("maintenanceState", maintenanceState);
+    registerMaintenanceMiddleware(server, { state: maintenanceState, retryAfterSeconds: 120 });
+    server.register(createAdminRoutes({ maintenanceState, redis, adminWallets, authDomain }));
+  }
 
   // OpenAPI spec at /api/docs. Every route plugin below must be registered
   // after this: registerOpenApi's onRoute hook only sees routes registered

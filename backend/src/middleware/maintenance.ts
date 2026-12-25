@@ -29,6 +29,8 @@ const ALWAYS_ACCESSIBLE_PATHS = new Set([
   "/healthz",
   "/readyz",
   "/admin/maintenance",
+  "/admin/auth/challenge",
+  "/admin/auth/session",
 ]);
 
 export interface MaintenanceMiddlewareOptions {
@@ -64,7 +66,7 @@ export function registerMaintenanceMiddleware(
   app.addHook("onRequest", async (request: FastifyRequest, reply: FastifyReply) => {
     const mode = await options.state.getMode();
 
-    if (shouldBlock(mode, request.method, request.url)) {
+    if (shouldBlock(mode, request.method, request.url.split("?")[0])) {
       reply.header("Retry-After", options.retryAfterSeconds.toString());
       reply.status(503).send({
         error: "maintenance",
